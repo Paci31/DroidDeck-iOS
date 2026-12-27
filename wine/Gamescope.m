@@ -119,6 +119,13 @@ static MTLPixelFormat plain(MTLPixelFormat f) {
     }
 }
 
+// A pixel-format view is needed only for the sRGB reinterpretation.
+static id<MTLTexture> filter_source(id<MTLTexture> texture) {
+    MTLPixelFormat format = plain(texture.pixelFormat);
+    if (!format) return nil;
+    return format == texture.pixelFormat ? texture : [texture newTextureViewWithPixelFormat:format];
+}
+
 @class GameLayer;
 // What the game gets in place of the display's own picture, when that is made from it by a filter
 @interface GameFrame : NSObject <CAMetalDrawable>
@@ -232,7 +239,8 @@ static MTLPixelFormat plain(MTLPixelFormat f) {
     if (!_filtered) return nil;  // changed since: this one picture is left out
     id<CAMetalDrawable> to = [super nextDrawable];
     if (!to || plain(to.texture.pixelFormat) != to.texture.pixelFormat || ![self make:to.texture.pixelFormat]) return nil;
-    id<MTLTexture> from = [f.texture newTextureViewWithPixelFormat:plain(f.texture.pixelFormat)];
+    id<MTLTexture> from = filter_source(f.texture);
+    if (!from) return nil;
     if (!_scaled) [self draw:from to:to.texture with:_ramped in:commands];
     else {
         _larger = [self like:to.texture old:_larger as:to.texture.pixelFormat];
