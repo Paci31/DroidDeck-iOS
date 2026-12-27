@@ -173,13 +173,16 @@ static void check_places(void) {
     }
     note("windows: %d places with %d parts, %d not the program's", places, parts, foreign);
 }
-static void let_go(uint64_t from, uint64_t to) {
+static int let_go(uint64_t from, uint64_t to) {
     extern bool keep_addresses(uint64_t at, size_t size);  // Windows.m
     uint64_t first = MAX(from, 0x7100000000), last = MIN(to, 0x7400000000);
     if (first < last && keep_addresses(first, last - first)) {
-        if (from < first) give_back(from, first - from);
-        if (last < to) give_back(last, to - last);
-    } else give_back(from, to - from);
+        int bad = 0;
+        if (from < first) bad |= give_back(from, first - from);
+        if (last < to) bad |= give_back(last, to - last);
+        return bad;
+    }
+    return give_back(from, to - from);
 }
 static uint64_t free_places(void) {
     uint64_t all = 0;
@@ -187,12 +190,20 @@ static uint64_t free_places(void) {
     os_unfair_lock_lock(&places_lock);  // letting go changes the list
     int n = places;
     __typeof__(&place[0]) gone = REAL(malloc)(n * sizeof place[0]);
-    memcpy(gone, place, n * sizeof place[0]);
+    if (n && !gone) {
+        unclean = true;
+        os_unfair_lock_unlock(&places_lock);
+        return 0;
+    }
+    if (n) memcpy(gone, place, n * sizeof place[0]);
     places = 0;
     os_unfair_lock_unlock(&places_lock);
-    for (int i = 0; i < n; i++) { all += gone[i].to - gone[i].from; let_go(gone[i].from, gone[i].to); }
+    for (int i = 0; i < n; i++) {
+        if (let_go(gone[i].from, gone[i].to)) unclean = true;
+        else all += gone[i].to - gone[i].from;
+    }
     REAL(free)(gone);
-    return_lent();
+    if (!unclean) return_lent();
     return all;
 }
 
@@ -603,7 +614,9 @@ void session_end(void (*signals)(void)) {
     if (left) { unclean = true; name_threads("did not end"); return; }
     ios_pool_end_session();
     int metal = vulkan_end() + release_objects(), files = close_files();
+    if (unclean) { note("windows: incomplete address tracking"); return; }
     uint64_t freed = free_places();
+    if (unclean) { note("windows: address cleanup incomplete"); return; }
     restore_variables();
     for (int i = 0; i < keys && i < KEYS; i++) pthread_key_delete(key[i]);
     keys = 0;

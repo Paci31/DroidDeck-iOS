@@ -273,8 +273,11 @@ __attribute__((visibility("default"))) bool windows_start(const char *files, con
         int code = bad ? bad : wine_process_exit_code();
         note("windows: ended with %d", code);
         session_end(restore);
-        code_pool_empty();
-        keep_room();
+        extern bool windows_can_start(void);
+        if (windows_can_start()) {
+            code_pool_empty();
+            keep_room();
+        }
         dispatch_async(dispatch_get_main_queue(), ^{ game_window_hide(); });
         free(place);
         if (over) over(code);
