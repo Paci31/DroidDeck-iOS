@@ -405,7 +405,8 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
     [self add:card(games) space:12];
 
     [self add:[self title:@"On-screen controls"] space:8];
-    [self add:card(@[row(nil, @"Size", nil, pick(@"controlsSize", @[@"Small", @"Medium", @"Large"], @[@.85, @1, @1.15])),
+    [self add:card(@[row(nil, @"Position", nil, pick(@"controlsInset", @[@"Default", @"Inset", @"Further in"], @[@0, @24, @48])),
+                     row(nil, @"Size", nil, pick(@"controlsSize", @[@"Small", @"Medium", @"Large"], @[@.85, @1, @1.15])),
                      row(nil, @"Visibility", nil, pick(@"controlsAlpha", @[@"Faint", @"Medium", @"Strong"], @[@.35, @.6, @.9])),
                      row(nil, @"Right trackpad instead of stick", nil, toggle(@"controlsTrackpad")), row(nil, @"Back buttons", nil, toggle(@"controlsBack")),
                      row(nil, @"Vibrate when touched", nil, toggle(@"controlsTap")), row(nil, @"Rumble", nil, toggle(@"controlsRumble"))]) space:12];

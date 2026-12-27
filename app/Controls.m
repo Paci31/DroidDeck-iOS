@@ -243,6 +243,7 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
         return a;
     };
     return [UIMenu menuWithTitle:@"On-screen controls" children:@[
+        [UIMenu menuWithTitle:@"Position" children:@[choice(@"Default", @"controlsInset", 0), choice(@"Inset", @"controlsInset", 24), choice(@"Further in", @"controlsInset", 48)]],
         [UIMenu menuWithTitle:@"Size" children:@[choice(@"Small", @"controlsSize", .85), choice(@"Medium", @"controlsSize", 1), choice(@"Large", @"controlsSize", 1.15)]],
         [UIMenu menuWithTitle:@"Visibility" children:@[choice(@"Faint", @"controlsAlpha", .35), choice(@"Medium", @"controlsAlpha", .6), choice(@"Strong", @"controlsAlpha", .9)]],
         option(@"Right trackpad instead of stick", @"controlsTrackpad"), option(@"Back buttons", @"controlsBack"), option(@"Vibrate when touched", @"controlsTap"), option(@"Rumble", @"controlsRumble"),
@@ -297,6 +298,12 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
     UIEdgeInsets edge = self.safeAreaInsets;
     CGFloat side = MAX(MAX(edge.left, edge.right) - 24, 10), k = [SAVED floatForKey:@"controlsSize"] * MIN(all.height / 430, 1.4), W = all.width, H = all.height;
     if (shown()) {
+        // Leave the four middle buttons clear of both 200-point thumb clusters.
+        CGFloat inset = [SAVED floatForKey:@"controlsInset"];
+        if (inset > 0) {
+            CGFloat requested = MAX(edge.left, edge.right) + MIN(inset, 48) * k;
+            side = MAX(side, MIN(requested, W / 2 - 318 * k));
+        }
         CGPoint (^left)(CGFloat, CGFloat) = ^(CGFloat x, CGFloat y) { return CGPointMake(side + x * k, H - y * k); };
         CGPoint (^right)(CGFloat, CGFloat) = ^(CGFloat x, CGFloat y) { return CGPointMake(W - side - x * k, H - y * k); };
         CGSize shoulder = {74 * k, 36 * k}, round = {50 * k, 50 * k}, small = {46 * k, 28 * k}, big = {116 * k, 116 * k};
