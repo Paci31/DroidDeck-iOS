@@ -208,6 +208,10 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
 @implementation ControlsView
 - (instancetype)initWithFrame:(CGRect)f {
     self = [super initWithFrame:f];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(interrupted:)
+        name:UIApplicationWillResignActiveNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowHidden:)
+        name:UIWindowDidBecomeHiddenNotification object:nil];
     self.multipleTouchEnabled = YES;
     self.controls = [NSMutableArray new];
     self.toggle = [self button:@"gamecontroller.fill" title:nil action:@selector(flip)];
@@ -379,6 +383,23 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
     if (d > 1 && c.kind != TRACKPAD) { x /= d; y /= d; }
     c.value = CGPointMake(x, y);
 }
+// An interrupted gesture must not become a short tap on the next activation.
+- (void)interrupted:(NSNotification *)notification {
+    for (Control *c in self.controls) {
+        c.touch = nil;
+        c.click = c.linger = false;
+        c.ended = 0;
+        c.value = CGPointZero;
+    }
+    [self update];
+}
+- (void)windowHidden:(NSNotification *)note {
+    if (note.object == self.window) [self interrupted:nil];
+}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) [self interrupted:nil];
+}
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)e {
     for (UITouch *t in touches) {
         Control *c = [self controlAt:[t locationInView:self]];
@@ -396,7 +417,13 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
         CGPoint p = [c.touch locationInView:self];
         if (c.kind != BUTTON) { [self move:c to:p]; continue; }
         Control *other = [self controlAt:p];  // a thumb may roll from one button to the next
-        if (other && other != c && other.kind == BUTTON && !other.touch) { other.touch = c.touch; c.touch = nil; break; }
+        if (other && other != c && other.kind == BUTTON && !other.touch) {
+            other.touch = c.touch;
+            other.linger = false;
+            other.began = CACurrentMediaTime();
+            c.touch = nil;
+            // UIKit may have moved a second finger in the same batch.
+        }
     }
     [self update];
 }
