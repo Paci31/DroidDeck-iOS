@@ -691,8 +691,10 @@ void cef_host_compose(int state) {
 void cef_host_fit(void) {
     CGSize s = screen.superview.bounds.size;
     CGFloat k = MIN(s.width / page_wide, s.height / page_tall);
-    screen.transform = CGAffineTransformMakeScale(k, k);
-    screen.center = CGPointMake(s.width / 2, s.height / 2);
+    CGAffineTransform scale = CGAffineTransformMakeScale(k, k);
+    CGPoint center = CGPointMake(s.width / 2, s.height / 2);
+    if (!CGAffineTransformEqualToTransform(screen.transform, scale)) screen.transform = scale;
+    if (!CGPointEqualToPoint(screen.center, center)) screen.center = center;
 }
 void cef_host_start(void) {
     void *shim = dlopen([own_folder() stringByAppendingPathComponent:@"libMacShim.dylib"].fileSystemRepresentation, RTLD_NOW);
