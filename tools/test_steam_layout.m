@@ -40,6 +40,8 @@ int main(void) { @autoreleasepool {
         if (![FM createDirectoryAtPath:legacy withIntermediateDirectories:YES attributes:nil error:nil] ||
             ![FM createDirectoryAtPath:at(v, @"have") withIntermediateDirectories:YES attributes:nil error:nil] ||
             ![v writeToFile:[legacy stringByAppendingPathComponent:@"file"] atomically:YES encoding:NSUTF8StringEncoding error:nil]) abort();
+        for (NSString *name in @[@"legacycompat/iscriptevaluator.exe", @"steamclient.dll", @"steamclient64.dll"])
+            if (![v writeToFile:[legacy.stringByDeletingLastPathComponent stringByAppendingPathComponent:name] atomically:YES encoding:NSUTF8StringEncoding error:nil]) abort();
         mark(v, @"have/bins_misc_linuxarm64");
         mark(v, @"complete");
     }
