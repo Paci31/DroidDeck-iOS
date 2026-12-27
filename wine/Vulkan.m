@@ -167,6 +167,17 @@ static VkResult make_device(int driver, VkPhysicalDevice physical, const VkDevic
 #undef X
         d->made = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
         d->driver = driver; d->of_device = of_device;
+        // find() routes extension names through core wrappers. Fill their
+        // slots on devices exporting only the extension spelling.
+#define ALIAS(F, suffix) if (!d->F) d->F = (PFN_vk##F)of_device(*out, "vk" #F #suffix)
+        ALIAS(CreateDescriptorUpdateTemplate, KHR);
+        ALIAS(DestroyDescriptorUpdateTemplate, KHR);
+        ALIAS(CreateSamplerYcbcrConversion, KHR);
+        ALIAS(DestroySamplerYcbcrConversion, KHR);
+        ALIAS(CreatePrivateDataSlot, EXT);
+        ALIAS(DestroyPrivateDataSlot, EXT);
+        ALIAS(CreateRenderPass2, KHR);
+#undef ALIAS
         d->device = *out;
     }
     os_unfair_lock_unlock(&lock);
