@@ -342,11 +342,17 @@ static pthread_t threads[THREADS];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t wake = PTHREAD_COND_INITIALIZER;
 static pthread_key_t living;
-static int count, helpers;
+static int count, helpers, starting;
+static bool is_helper[THREADS];
 static volatile bool over;
 static void change(pthread_t from, pthread_t to) {
     pthread_mutex_lock(&lock);
-    for (int i = 0; i < THREADS; i++) if (threads[i] == from) { threads[i] = to; break; }
+    for (int i = 0; i < THREADS; i++) if (threads[i] == from) {
+        if (is_helper[i]) { helpers--; is_helper[i] = false; }
+        threads[i] = to;
+        break;
+    }
+    if (to) starting--;
     count += to ? 1 : -1;
     pthread_mutex_unlock(&lock);
 }
@@ -373,12 +379,29 @@ void pthread_exit(void *result) {
 }
 int pthread_create(pthread_t *thread, const pthread_attr_t *how, void *(*function)(void *), void *argument) {
     struct begin *b = malloc(sizeof *b);
+    if (!b) return EAGAIN;
     *b = (struct begin){function, argument};
+    pthread_mutex_lock(&lock);
+    starting++;
+    pthread_mutex_unlock(&lock);
     int bad = REAL(pthread_create)(thread, how, begin, b);
-    if (bad) free(b);
+    if (bad) {
+        pthread_mutex_lock(&lock);
+        starting--;
+        pthread_mutex_unlock(&lock);
+        free(b);
+    }
     return bad;
 }
-void session_helper(void) { pthread_mutex_lock(&lock); helpers++; pthread_mutex_unlock(&lock); }
+void session_helper(void) {
+    pthread_t self = pthread_self();
+    pthread_mutex_lock(&lock);
+    for (int i = 0; i < THREADS; i++) if (threads[i] == self) {
+        if (!is_helper[i]) { is_helper[i] = true; helpers++; }
+        break;
+    }
+    pthread_mutex_unlock(&lock);
+}
 int session_over(void) { return over; }
 int session_sleep(unsigned us) {
     struct timespec t = {us / 1000000, us % 1000000 * 1000};
@@ -420,8 +443,14 @@ static void wake_waits(void) {
     }
 }
 static bool threads_left(bool helpers_too, int patience) {  // some helpers start only now
-    for (int i = 0; i < patience / 5 && count > (helpers_too ? 0 : helpers); i++) usleep(5000);
-    return count > (helpers_too ? 0 : helpers);
+    for (;;) {
+        pthread_mutex_lock(&lock);
+        bool busy = starting || count > (helpers_too ? 0 : helpers);
+        pthread_mutex_unlock(&lock);
+        if (!busy || patience < 5) return busy;
+        usleep(5000);
+        patience -= 5;
+    }
 }
 
 // Thread keys: a process has only 512.
