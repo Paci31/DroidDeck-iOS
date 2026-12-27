@@ -375,8 +375,9 @@ static void ended(int code) {
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC))) probe_log("game: Steam's library does not let go of the game");
     // Steam gives the next game all of the app's settings
     for (NSString *n in @[@"MADEIRA_STEAM_APPID", @"MADEIRA_STEAM_APPPATH", @"MADEIRA_NO_STEAM_IDENTITY", @"MADEIRA_WOW_HOLD_WINDOWS"]) unsetenv(n.UTF8String);
-    if (game_over) game_over(code);
+    // Waking Steam lets the next launch reset the picture count and stop flag.
     ended_early(code);
+    if (game_over) game_over(code);
 }
 static bool is_32bit(NSString *program) {
     // By its name on the disk, which Steam may write differently (MacFiles.m)
