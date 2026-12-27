@@ -236,8 +236,10 @@ static MTLPixelFormat plain(MTLPixelFormat f) {
     if (!_scaled) [self draw:from to:to.texture with:_ramped in:commands];
     else {
         _larger = [self like:to.texture old:_larger as:to.texture.pixelFormat];
+        if (!_larger) return nil;
         if (_bright) {
             _brighter = [self like:from old:_brighter as:to.texture.pixelFormat];
+            if (!_brighter) return nil;
             [self draw:from to:_brighter with:_ramped in:commands];
             from = _brighter;
         }
