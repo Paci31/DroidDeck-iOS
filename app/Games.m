@@ -126,7 +126,11 @@ static bool make_prefix(NSString *proton, NSString *prefix, NSString *library) {
     for (NSString *n in @[@"default_pfx_arm64", @"default_pfx"]) {
         NSString *from = [share stringByAppendingPathComponent:n];
         if ([fm fileExistsAtPath:made] || ![fm fileExistsAtPath:[from stringByAppendingPathComponent:@"system.reg"]]) continue;
-        if (!fill(from, prefix) || ![@"1" writeToFile:made atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
+        // A conflicting directory or an empty registry is not a completed template.
+        NSString *registry = [prefix stringByAppendingPathComponent:@"system.reg"];
+        NSDictionary *attributes = fill(from, prefix) ? [fm attributesOfItemAtPath:registry error:nil] : nil;
+        if (![attributes.fileType isEqual:NSFileTypeRegular] || !attributes.fileSize ||
+            ![@"1" writeToFile:made atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
             probe_log("windows: could not finish copying the default prefix");
             return false;
         }

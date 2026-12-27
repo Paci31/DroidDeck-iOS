@@ -36,6 +36,20 @@ int main(void) { @autoreleasepool {
     int kept = [read_text(save) isEqual:@"player"];
     int ready = [read_text(mark) isEqual:@"1"];
     printf("premature=%d recovered=%d saved=%d version=%d\n",premature,repaired,kept,ready);
+    NSString *other = [root stringByAppendingPathComponent:@"other"];
+    NSString *registry = [other stringByAppendingPathComponent:@"system.reg"];
+    NSString *copy = [registry stringByAppendingPathComponent:@"keep"];
+    put(copy, @"player");
+    int accepted = make_prefix(proton, other, nil);
+    assert([read_text(copy) isEqual:@"player"]);
+    NSString *version = [other stringByAppendingPathComponent:@"version"];
+    int marked = [fm fileExistsAtPath:version];
+    assert([fm moveItemAtPath:registry toPath:[root stringByAppendingPathComponent:@"preserved"] error:nil]);
+    int retry = make_prefix(proton, other, nil) && [read_text(registry) isEqual:@"registry"];
+    NSString *empty = [root stringByAppendingPathComponent:@"empty"];
+    put([empty stringByAppendingPathComponent:@"system.reg"], @"");
+    int blank = make_prefix(proton, empty, nil);
+    printf("directory=%d marked=%d retry=%d blank=%d\n", accepted, marked, retry, blank);
     assert([fm removeItemAtPath:root error:nil]);
-    return premature || !repaired || !kept || !ready;
+    return accepted || marked || !retry || blank || premature || !repaired || !kept || !ready;
 }}
