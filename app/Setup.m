@@ -551,15 +551,20 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 @end
 
 @interface Shell : UIResponder <UIApplicationDelegate>
-@property(nonatomic) UIWindow *window;
 @end
 @implementation Shell
-- (BOOL)application:(UIApplication *)a didFinishLaunchingWithOptions:(NSDictionary *)o {
+@end
+
+@interface SetupScene : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic, strong) UIWindow *window;
+@end
+@implementation SetupScene
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    if (![scene isKindOfClass:UIWindowScene.class]) return;
     [SAVED registerDefaults:@{@"controlsInGames": @YES, @"controlsInSteam": @NO, @"controlsSize": @1, @"controlsAlpha": @.6, @"controlsTap": @YES, @"controlsRumble": @YES}];
-    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.rootViewController = [Setup new];
     [self.window makeKeyAndVisible];
-    return YES;
 }
 @end
 int main(int argc, char **argv) {
