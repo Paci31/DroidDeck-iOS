@@ -20,7 +20,33 @@ static VkResult blocked(VkDevice d) {
 static VkResult failed(VkDevice d) { return VK_ERROR_OUT_OF_HOST_MEMORY; }
 static VkResult lost(VkDevice d) { return VK_ERROR_DEVICE_LOST; }
 static VkResult ready(VkDevice d) { return VK_SUCCESS; }
+static int waits[2];
+static VkResult per_device(VkDevice d) {
+    if (d == (VkDevice)1) { waits[0]++; return VK_ERROR_DEVICE_LOST; }
+    waits[1]++;
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+static int mixed_loss(void) {
+    struct device *d = setup();
+    d->DeviceWaitIdle = per_device;
+    devices[1] = (struct device){ .device = (VkDevice)2, .driver = KOSMICKRISP,
+        .DeviceWaitIdle = per_device, .DestroyDevice = end_device,
+        .made = CFDictionaryCreateMutable(NULL, 0, NULL, NULL) };
+    gpu_lost = 1;
+    int status = vulkan_end();
+    int held = !devices[0].device && devices[1].device && destroyed == 1;
+    printf("loss=%d waits=%d,%d held=%d\n", status, waits[0], waits[1], held);
+    // Test-only cleanup once the second device is known idle.
+    gpu_lost = 0;
+    if (held) {
+        devices[1].DeviceWaitIdle = ready;
+        assert(vulkan_end() == 0 && !devices[1].device && destroyed == 2);
+    }
+    destroyed = 0;
+    return status != -1 || !held || waits[0] != 1 || waits[1] != 1;
+}
 int main(void) { @autoreleasepool {
+    int unsafeLoss = mixed_loss();
     resume = dispatch_semaphore_create(0);
     done = dispatch_semaphore_create(0);
     struct device *d = setup();
@@ -36,5 +62,5 @@ int main(void) { @autoreleasepool {
     setup()->DeviceWaitIdle = lost;
     if (vulkan_end() != 0) return 4;
     printf("timeout=%d error=%d unsafeDrop=%d total=%d\n", timeout,error,unsafe,destroyed);
-    return timeout >= 0 || error >= 0 || unsafe || destroyed != 3;
+    return unsafeLoss || timeout >= 0 || error >= 0 || unsafe || destroyed != 3;
 }}
