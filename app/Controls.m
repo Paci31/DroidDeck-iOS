@@ -438,10 +438,30 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
 - (UIRectEdge)preferredScreenEdgesDeferringSystemGestures { return UIRectEdgeAll; }
 @end
 
+// A detached hardware keyboard cannot send the matching key-up.
+static __weak GCKeyboardInput *keys;
+static NSMutableIndexSet *pressedKeys;
+static void key_event(unsigned code, bool down) {
+    void (*tell)(unsigned, bool) = dlsym(RTLD_DEFAULT, "hardware_key");
+    if (!tell) return;
+    if (down) [pressedKeys addIndex:code];
+    else [pressedKeys removeIndex:code];
+    tell(code, down);
+}
+static void release_keys(void) {
+    NSIndexSet *heldKeys = [pressedKeys copy];
+    [pressedKeys removeAllIndexes];
+    [heldKeys enumerateIndexesUsingBlock:^(NSUInteger key, BOOL *stop) { key_event((unsigned)key, false); }];
+}
 static void follow_keys(GCKeyboard *keyboard) {
-    keyboard.keyboardInput.keyChangedHandler = ^(GCKeyboardInput *all, GCControllerButtonInput *key, GCKeyCode code, BOOL down) {
-        void (*tell)(unsigned, bool) = dlsym(RTLD_DEFAULT, "hardware_key");  // SteamInput.m, which loads after this
-        if (tell) tell((unsigned)code, down);
+    GCKeyboardInput *input = keyboard.keyboardInput;
+    if (keys == input && input) return;
+    keys.keyChangedHandler = nil;
+    release_keys();
+    keys = input;
+    pressedKeys = [NSMutableIndexSet indexSet];
+    input.keyChangedHandler = ^(GCKeyboardInput *all, GCControllerButtonInput *key, GCKeyCode code, BOOL down) {
+        if (all == keys && (down || [pressedKeys containsIndex:(unsigned)code])) key_event((unsigned)code, down);
     };
 }
 extern void gamescope_start(UIWindow *controls), gamescope_compose(bool game, int state);  // Gamescope.m
@@ -457,6 +477,12 @@ void controls_start(UIWindow *over) {
     gamescope_start(window);
     window.hidden = NO;
     for (GCController *c in GCController.controllers) follow(c);
+    [NSNotificationCenter.defaultCenter addObserverForName:GCKeyboardDidDisconnectNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+        if (!keys || [n.object keyboardInput] == keys) follow_keys(nil);
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+        release_keys();
+    }];
     if (GCKeyboard.coalescedKeyboard) follow_keys(GCKeyboard.coalescedKeyboard);
     [NSNotificationCenter.defaultCenter addObserverForName:GCKeyboardDidConnectNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
         follow_keys(n.object);
