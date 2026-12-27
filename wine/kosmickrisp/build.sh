@@ -7,15 +7,17 @@ W=/work/kosmickrisp M=/work/Madeira/build/mesa-ios
 mkdir -p $W; cd $W
 get() { is "$1" "$3" || { curl -sfL -o "$1" "$2" && is "$1" "$3"; } || { echo "$2: not what it was"; exit 1; }; }
 is() { echo "$2 *$1" | sha256sum -c --status 2> /dev/null; }
-if [ "$(cat sdk/.version 2> /dev/null)" != $SDK ]; then
+sdk_key="$SDK_SHA $(sha256sum /ours/kosmickrisp/sdk.py | cut -d' ' -f1)"
+if [ "$(cat sdk/.version 2> /dev/null)" != "$sdk_key" ]; then
   get sdk.zip https://github.com/xybp888/iOS-SDKs/releases/download/iOS$SDK-SDKs/iPhoneOS$SDK.sdk.zip $SDK_SHA
   rm -rf sdk iPhoneOS$SDK.sdk; unzip -q sdk.zip; mv iPhoneOS$SDK.sdk sdk
   python3 /ours/kosmickrisp/sdk.py sdk
-  echo $SDK > sdk/.version; rm -rf build-ios
+  echo "$sdk_key" > sdk/.version; rm -rf build-ios
 fi
 # Unpacked again when a patch changes. The tools that run here (build-native, host-tools) stay.
 PATCHES="$M/patches/kosmickrisp-ios-000[1-3]*.patch /ours/kosmickrisp/*.patch"
-now=$(cat $PATCHES "$0" | sha256sum | cut -c1-16)
+export LC_ALL=C
+now=$(python3 /ours/kosmickrisp/receipt.py)
 if [ "$(cat mesa/.version 2> /dev/null)" != $now ]; then
   get mesa.tar.xz https://archive.mesa3d.org/mesa-$MESA.tar.xz $MESA_SHA
   rm -rf mesa build-ios; mkdir mesa; tar xJf mesa.tar.xz -C mesa --strip-components=1 --no-same-owner
@@ -28,5 +30,8 @@ fi
 sed -e '/^for p in .*patches/,/^done/d' -e 's,^R=.*,R=/work/Madeira,' -e '/^mkdir -p "$OUT"/,$d' $M/build-kosmickrisp.sh > build.sh
 IPHONE_SDK=$W/sdk IPHONE_MIN=26.0 PATH=/opt/meson/bin:$PATH KK_WORK=$W KK_MESA_SRC=$W/mesa KK_LLVM_CONFIG=/usr/bin/llvm-config-19 \
   bash build.sh > build.log 2>&1 || { grep -E 'error|ERROR|FAILED' -A3 build.log | head -30; tail -3 build.log; exit 1; }
-cp build-ios/src/kosmickrisp/vulkan/libvulkan_kosmickrisp.dylib /ours/out/
+driver=build-ios/src/kosmickrisp/vulkan/libvulkan_kosmickrisp.dylib
+sum=$(sha256sum "$driver")
+cp "$driver" /ours/out/
+echo "$now ${sum%% *}" > /ours/out/libvulkan_kosmickrisp.dylib.stamp
 ls -la /ours/out/libvulkan_kosmickrisp.dylib

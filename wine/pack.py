@@ -1,5 +1,7 @@
 """pack.py [dev]: puts our part of Wine (ours.txt) into a zip. make.sh starts it, in the container.
 By itself it makes the one that the app downloads: it goes into the release that app/windows-pack.json then names. dev: dev.zip, for dev.sh."""
+from pathlib import Path
+from kosmickrisp import receipt
 import hashlib, json, os, sys, zipfile
 
 dev = sys.argv[1:] == ["dev"]
@@ -16,11 +18,17 @@ for root, names in (("/madeira", ("arm64ec-windows", "aarch64-windows")),
             if name.endswith("-windows") and os.path.basename(f) not in wanted and not (f.startswith("/ours/out/arm64ec-windows/") and f.endswith((".exe", ".sys"))):
                 continue
             files[os.path.relpath(f, root)] = f
+# A separate Docker volume can still contain the driver from before a patch change.
+driver = Path("/ours/out") / receipt.driver
+if not driver.is_file():
+    raise SystemExit("Missing KosmicKrisp driver. Run bash wine/make.sh vulkan before pack.")
+data = driver.read_bytes()
+receipt.check(driver.parent, data)
 to = "/to/dev.zip" if dev else "/to/windows.zip"
 with zipfile.ZipFile(to, "w") as z:
     for name in sorted(files):
-        with open(files[name], "rb") as f:  # a fixed date: the same files make the same zip
-            z.writestr(zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0)), f.read(), zipfile.ZIP_DEFLATED, 1 if dev else 9)
+        content = data if name == receipt.driver else Path(files[name]).read_bytes()
+        z.writestr(zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0)), content, zipfile.ZIP_DEFLATED, 1 if dev else 9)
     if dev:
         z.writestr("version", "dev")
 if not dev:
