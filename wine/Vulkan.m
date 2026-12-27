@@ -73,14 +73,16 @@ static VkResult VKAPI_CALL create_RenderPass2(VkDevice dev, const VkRenderPassCr
 static VkResult VKAPI_CALL create_graphics(VkDevice dev, VkPipelineCache cache, uint32_t n, const VkGraphicsPipelineCreateInfo *info, const VkAllocationCallbacks *a, VkPipeline *out) {
     struct device *d = of(dev);
     memset(out, 0, n * sizeof *out);
-    VkResult r = d->CreateGraphicsPipelines(dev, cache, n, info, a, out);
+    VkResult r;
+    @autoreleasepool { r = d->CreateGraphicsPipelines(dev, cache, n, info, a, out); }
     for (uint32_t i = 0; i < n; i++) note(d, A_Pipeline, out[i], true);
     return r;
 }
 static VkResult VKAPI_CALL create_compute(VkDevice dev, VkPipelineCache cache, uint32_t n, const VkComputePipelineCreateInfo *info, const VkAllocationCallbacks *a, VkPipeline *out) {
     struct device *d = of(dev);
     memset(out, 0, n * sizeof *out);
-    VkResult r = d->CreateComputePipelines(dev, cache, n, info, a, out);
+    VkResult r;
+    @autoreleasepool { r = d->CreateComputePipelines(dev, cache, n, info, a, out); }
     for (uint32_t i = 0; i < n; i++) note(d, A_Pipeline, out[i], true);
     return r;
 }
