@@ -529,14 +529,32 @@ static void save_variables(NSString *file) {
         if (is_code) { if (codes < 16) { code[codes].from = from; code[codes++].to = from + size; } continue; }
         for (uint64_t at = from, next; at < from + size; at = next) {  // in pieces of a page
             next = MIN((at | vm_page_mask) + 1, from + size);
-            if (pieces == room) saved = realloc(saved, (room = room * 2 + 4096) * sizeof *saved);
+            if (pieces == room) {
+                room = room * 2 + 4096;
+                struct saved *more = realloc(saved, room * sizeof *saved);
+                if (!more) goto failed;
+                saved = more;
+            }
             struct saved s = {at, next - at, NULL};
-            if (touched(at & ~(uint64_t)vm_page_mask) && !zeros((char *)at, s.size)) { s.was = malloc(s.size); memcpy(s.was, (void *)at, s.size); kept += s.size; }
+            if (touched(at & ~(uint64_t)vm_page_mask) && !zeros((char *)at, s.size)) {
+                s.was = malloc(s.size);
+                if (!s.was) goto failed;
+                memcpy(s.was, (void *)at, s.size);
+                kept += s.size;
+            }
             saved[pieces++] = s;
         }
     }
-    if (!pieces || !codes) unclean = true;
+    if (!pieces || !codes) goto failed;
     note("windows: %zu KB of variables kept from %d pieces", kept >> 10, pieces);
+    return;
+failed:
+    unclean = true;
+    while (pieces) free(saved[--pieces].was);
+    free(saved);
+    saved = NULL;
+    codes = 0;
+    note("windows: could not save initial variables");
 }
 static void restore_variables(void) {
     for (int i = 0; i < pieces; i++) {
