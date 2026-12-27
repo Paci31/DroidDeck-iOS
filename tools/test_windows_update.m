@@ -68,9 +68,10 @@ void shell_note(const char *fmt, ...) {}
 int main(void) { @autoreleasepool {
     if (NSBundle.mainBundle.bundleIdentifier) return 2;
     // Test-owned text in a small deterministic ZIP, never executable code.
-    NSData *good = [[NSData alloc] initWithBase64EncodedString:@"UEsDBBQAAAAAAAAAIQDuQOUFBwAAAAcAAAAXAAAAbGVnYWN5Y29tcGF0L3NhbXBsZS50eHRmaXh0dXJlUEsBAhQDFAAAAAAAAAAhAO5A5QUHAAAABwAAABcAAAAAAAAAAAAAAIABAAAAAGxlZ2FjeWNvbXBhdC9zYW1wbGUudHh0UEsFBgAAAAABAAEARQAAADwAAAAAAA==" options:0];
+    NSData *incomplete = [[NSData alloc] initWithBase64EncodedString:@"UEsDBBQAAAAAAAAAIQDuQOUFBwAAAAcAAAAXAAAAbGVnYWN5Y29tcGF0L3NhbXBsZS50eHRmaXh0dXJlUEsBAhQDFAAAAAAAAAAhAO5A5QUHAAAABwAAABcAAAAAAAAAAAAAAIABAAAAAGxlZ2FjeWNvbXBhdC9zYW1wbGUudHh0UEsFBgAAAAABAAEARQAAADwAAAAAAA==" options:0];
+    NSData *good = [[NSData alloc] initWithBase64EncodedString:@"UEsDBBQAAAAAAAAAIQDuQOUFBwAAAAcAAAAQAAAAbGlid2luZG93cy5keWxpYmZpeHR1cmVQSwMEFAAAAAAAAAAhAO5A5QUHAAAABwAAAA0AAAB3aW5kb3dzLnN0YXRlZml4dHVyZVBLAQIUAxQAAAAAAAAAIQDuQOUFBwAAAAcAAAAQAAAAAAAAAAAAAACAAQAAAABsaWJ3aW5kb3dzLmR5bGliUEsBAhQDFAAAAAAAAAAhAO5A5QUHAAAABwAAAA0AAAAAAAAAAAAAAIABNQAAAHdpbmRvd3Muc3RhdGVQSwUGAAAAAAIAAgB5AAAAZwAAAAAA" options:0];
     int failed=0;
-    NSArray *cases=@[@"first",@"replace",@"commit-error",@"wrong-size",@"wrong-hash",@"stale-zip",@"http",@"malformed",@"staging"];
+    NSArray *cases=@[@"first",@"replace",@"commit-error",@"wrong-size",@"wrong-hash",@"stale-zip",@"http",@"malformed",@"staging",@"incomplete"];
     for (NSString *name in cases) @autoreleasepool {
         scenario=name;
         requests=0;
@@ -83,6 +84,7 @@ int main(void) { @autoreleasepool {
         if (!first && (![FM createDirectoryAtPath:live withIntermediateDirectories:NO attributes:nil error:nil] ||
                        ![good writeToFile:old atomically:YES])) abort();
         zipData=[name isEqual:@"malformed"] ? [@"invalid" dataUsingEncoding:NSUTF8StringEncoding] : good;
+        if ([name isEqual:@"incomplete"]) zipData=incomplete;
         if ([name isEqual:@"stale-zip"] && ![good writeToFile:[live stringByAppendingPathExtension:@"zip"] atomically:YES]) abort();
         if ([name isEqual:@"staging"] && ![good writeToFile:[live stringByAppendingString:@".new"] atomically:YES]) abort();
         NSString *hash=[name isEqual:@"wrong-hash"] ? sha256(NSData.data) : sha256(zipData);
@@ -92,9 +94,22 @@ int main(void) { @autoreleasepool {
         BOOL ok=windows_download(^(double part){});
         BOOL success=first || [name isEqual:@"replace"] || [name isEqual:@"staging"];
         BOOL previous=[[NSData dataWithContentsOfFile:old] isEqual:good];
-        BOOL payload=[FM fileExistsAtPath:[live stringByAppendingPathComponent:@"legacycompat/sample.txt"]];
+        BOOL payload=[FM fileExistsAtPath:[live stringByAppendingPathComponent:@"libwindows.dylib"]];
         BOOL pass=ok==success && windows_here()==success && previous==!success && payload==success && requests==1 &&
             ![FM fileExistsAtPath:[live stringByAppendingString:@".new"]] && ![FM fileExistsAtPath:[live stringByAppendingString:@".zip"]];
+        if (success && ok) {
+            NSString *loader=[live stringByAppendingPathComponent:@"libwindows.dylib"];
+            NSString *state=[live stringByAppendingPathComponent:@"windows.state"];
+            if (first) {
+                if (![FM removeItemAtPath:loader error:nil]) abort();
+            } else if ([name isEqual:@"replace"]) {
+                if (![NSData.data writeToFile:state atomically:YES]) abort();
+            } else {
+                if (![FM removeItemAtPath:state error:nil] ||
+                    ![FM createSymbolicLinkAtPath:state withDestinationPath:loader error:nil]) abort();
+            }
+            if (windows_here()) pass=NO;
+        }
         printf("%s installed=%d previous=%d pass=%d\n",name.UTF8String,ok,previous,pass);
         if(!pass) failed++;
         if (![FM removeItemAtPath:root error:nil]) abort();

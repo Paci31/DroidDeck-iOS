@@ -302,9 +302,18 @@ static NSDictionary *windows_pack(void) {
     id pack = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
     return [pack isKindOfClass:NSDictionary.class] ? pack : nil;
 }
+// The version file can outlive Wine. Check the loader and the snapshot
+// it uses for session reset before accepting a cache or swapping it in.
+static bool wine_files(NSString *dir) {
+    struct stat st;
+    for (NSString *name in @[@"libwindows.dylib", @"windows.state"])
+        if (lstat([dir stringByAppendingPathComponent:name].fileSystemRepresentation, &st) ||
+            !S_ISREG(st.st_mode) || st.st_size <= 0) return false;
+    return true;
+}
 bool windows_here(void) {
     NSString *mark = [NSString stringWithContentsOfFile:[windows_folder() stringByAppendingPathComponent:@"version"] encoding:NSUTF8StringEncoding error:nil];
-    return [mark isEqual:windows_pack()[@"sha256"]] || [mark isEqual:@"dev"];  // dev.sh windows
+    return [mark isEqual:@"dev"] || ([mark isEqual:windows_pack()[@"sha256"]] && wine_files(windows_folder()));
 }
 bool windows_download(Tell tell) {
     NSString *fresh = [windows_folder() stringByAppendingString:@".new"];
@@ -320,7 +329,7 @@ bool windows_download(Tell tell) {
     if (d && !ok) probe_log("windows: Wine package size or hash mismatch");
     if (ok && [FM fileExistsAtPath:fresh]) ok = [FM removeItemAtPath:fresh error:nil];
     if (ok) ok = [FM createDirectoryAtPath:fresh withIntermediateDirectories:NO attributes:nil error:nil] &&
-        unpack(d, fresh, nil) && [hash writeToFile:[fresh stringByAppendingPathComponent:@"version"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        unpack(d, fresh, nil) && wine_files(fresh) && [hash writeToFile:[fresh stringByAppendingPathComponent:@"version"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
     if (ok) {
         // Sibling directories on one volume. Never unlink the working runtime before committing.
         NSString *live = windows_folder();
