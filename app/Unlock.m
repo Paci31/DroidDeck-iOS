@@ -103,10 +103,11 @@ static NSArray<NSString *> *place(void) {
     NSArray *part = [[own stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsSeparatedByString:@" "];
     return part.count == 2 ? part : @[@"10.7.0.1", @"49152"];
 }
+// A local read or socket error is not a rejection. Setup discards the saved data on NOT_PAIRED.
 void unlock_look(void (^said)(int)) {
     NSArray<NSString *> *part = place();
     NSData *pairing = [NSData dataWithContentsOfFile:pairing_file()];
-    if (!pairing) { said(UNLOCK_NOT_PAIRED); return; }
+    if (!pairing) { said(UNLOCK_FAILED); return; }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         int outcome = unlock_check(part[0].UTF8String, part[1].intValue, pairing.bytes, pairing.length);
         dispatch_async(dispatch_get_main_queue(), ^{ said(outcome); });
@@ -118,7 +119,7 @@ void unlock_ask(void (^said)(int)) {
     socklen_t n = sizeof a;
     int s = socket(AF_INET, SOCK_STREAM, 0);
     NSData *pairing = [NSData dataWithContentsOfFile:pairing_file()];
-    if (!pairing || bind(s, (void *)&a, n) || listen(s, 1) || getsockname(s, (void *)&a, &n)) { close(s); said(UNLOCK_NOT_PAIRED); return; }
+    if (!pairing || s < 0 || bind(s, (void *)&a, n) || listen(s, 1) || getsockname(s, (void *)&a, &n)) { if (s >= 0) close(s); said(UNLOCK_FAILED); return; }
     NSExtensionItem *item = [NSExtensionItem new];
     item.userInfo = @{@"answer": @(ntohs(a.sin_port)), @"address": part[0], @"port": @([part[1] intValue]), @"pairing": pairing, @"pid": @(getpid())};
     NSError *e = nil;
