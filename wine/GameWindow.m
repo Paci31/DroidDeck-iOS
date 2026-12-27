@@ -20,6 +20,7 @@
 @interface GameScreen : UIViewController <UIPointerInteractionDelegate>
 @property(nonatomic) GamePicture *picture;
 @property(nonatomic) CALayer *cursor;
+@property(nonatomic) CGPoint lastTouch;
 @property(nonatomic) BOOL right;  // the button that is down is a mouse's right one
 @end
 static UIWindow *window;
@@ -91,11 +92,19 @@ static __weak UIWindow *before;
 - (CGPoint)under:(CGPoint)p {
     CGSize s = self.picture.bounds.size;
     CGRect all = [self shows];
-    return CGPointMake(all.origin.x + (int)(MIN(MAX(p.x / s.width, 0), 1) * (all.size.width - 1)), all.origin.y + (int)(MIN(MAX(p.y / s.height, 0), 1) * (all.size.height - 1)));
+    if (s.width <= 0 || s.height <= 0 || CGRectIsEmpty(all)) return CGPointMake(NAN, NAN);
+    // Invert drawCursor's pixel scale. The far edge belongs to the last pixel.
+    return CGPointMake(all.origin.x + MIN(floor(MAX(p.x, 0) * all.size.width / s.width), all.size.width - 1),
+                       all.origin.y + MIN(floor(MAX(p.y, 0) * all.size.height / s.height), all.size.height - 1));
 }
+static void right_up(int x, int y);
 - (void)touch:(NSSet<UITouch *> *)touches with:(void (*)(int, int))post {
     UITouch *t = touches.anyObject;
     CGPoint p = [self under:[t locationInView:self.picture]];
+    if (!isfinite(p.x) || !isfinite(p.y)) {
+        if (post != right_up && post != winios_post_touch_up) return;
+        p = self.lastTouch;
+    } else self.lastTouch = p;
     mouse_moved = t.type == UITouchTypeIndirectPointer ? CACurrentMediaTime() : 0;  // a mouse has the game's cursor under it, a finger is its own
     [self drawCursor];
     post(p.x, p.y);
@@ -104,6 +113,7 @@ static __weak UIWindow *before;
 - (void)hover:(UIHoverGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan && g.state != UIGestureRecognizerStateChanged) return;
     CGPoint p = [self under:[g locationInView:self.picture]];
+    if (!isfinite(p.x) || !isfinite(p.y)) return;
     mouse_moved = CACurrentMediaTime();
     winios_post_touch_move(p.x, p.y);
     [self drawCursor];
