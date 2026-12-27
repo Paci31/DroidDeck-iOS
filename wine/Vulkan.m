@@ -69,13 +69,24 @@ static VkResult VKAPI_CALL create_RenderPass2(VkDevice dev, const VkRenderPassCr
     if (r == VK_SUCCESS) note(d, A_RenderPass, *out, true);
     return r;
 }
+// Keep the driver call outside the lock. A partial failure can still
+// produce handles after an empty slot.
+static void note_pipelines(struct device *d, uint32_t n, const VkPipeline *out) {
+    if (n == 1) { note(d, A_Pipeline, out[0], true); return; }
+    uint32_t i = 0;
+    while (i < n && !out[i]) i++;
+    if (i == n) return;
+    os_unfair_lock_lock(&lock);
+    for (; i < n; i++) if (out[i]) CFDictionarySetValue(d->made, out[i], (void *)A_Pipeline);
+    os_unfair_lock_unlock(&lock);
+}
 // Some of several can fail, and then the others are there all the same.
 static VkResult VKAPI_CALL create_graphics(VkDevice dev, VkPipelineCache cache, uint32_t n, const VkGraphicsPipelineCreateInfo *info, const VkAllocationCallbacks *a, VkPipeline *out) {
     struct device *d = of(dev);
     memset(out, 0, n * sizeof *out);
     VkResult r;
     @autoreleasepool { r = d->CreateGraphicsPipelines(dev, cache, n, info, a, out); }
-    for (uint32_t i = 0; i < n; i++) note(d, A_Pipeline, out[i], true);
+    note_pipelines(d, n, out);
     return r;
 }
 static VkResult VKAPI_CALL create_compute(VkDevice dev, VkPipelineCache cache, uint32_t n, const VkComputePipelineCreateInfo *info, const VkAllocationCallbacks *a, VkPipeline *out) {
@@ -83,7 +94,7 @@ static VkResult VKAPI_CALL create_compute(VkDevice dev, VkPipelineCache cache, u
     memset(out, 0, n * sizeof *out);
     VkResult r;
     @autoreleasepool { r = d->CreateComputePipelines(dev, cache, n, info, a, out); }
-    for (uint32_t i = 0; i < n; i++) note(d, A_Pipeline, out[i], true);
+    note_pipelines(d, n, out);
     return r;
 }
 static VkResult VKAPI_CALL create_swapchain(VkDevice dev, const VkSwapchainCreateInfoKHR *info, const VkAllocationCallbacks *a, VkSwapchainKHR *out) {
