@@ -422,7 +422,7 @@ int session_sleep(unsigned us) {
     return over;
 }
 // Mesa's threads wait for work without an end of their own.
-enum { WAITS = 64 };
+enum { WAITS = THREADS };
 static struct { pthread_cond_t *cond; pthread_mutex_t *mutex; } waits[WAITS];
 int session_wait(pthread_cond_t *cond, pthread_mutex_t *mutex) {
     int i = 0, bad = 0;
