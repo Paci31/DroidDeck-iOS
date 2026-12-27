@@ -631,7 +631,10 @@ void session_end(void (*signals)(void)) {
     put_back_standard();
     if (left) { unclean = true; name_threads("did not end"); return; }
     ios_pool_end_session();
-    int metal = vulkan_end() + release_objects(), files = close_files();
+    int metal = vulkan_end();
+    if (metal < 0) { unclean = true; note("windows: Vulkan shutdown incomplete"); return; }
+    metal += release_objects();
+    int files = close_files();
     if (unclean) { note("windows: incomplete address tracking"); return; }
     uint64_t freed = free_places();
     if (unclean) { note("windows: address cleanup incomplete"); return; }

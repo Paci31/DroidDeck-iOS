@@ -318,7 +318,7 @@ void *madeira_vulkan_symbol(const char *name) {
     return !strcmp(name, "vkGetInstanceProcAddr") ? first ? (void *)kosmickrisp_of_instance : (void *)vulkan_of_instance : !strcmp(name, "vkGetDeviceProcAddr") ? (void *)vulkan_of_device : NULL;
 }
 
-// When the program's threads are gone. Returns how many objects it had left.
+// When the program's threads are gone. Returns the object count or -1 if it is unsafe to reclaim the session.
 int vulkan_end(void) {
     extern int gpu_lost;  // changes.py
     int n = 0;
@@ -328,8 +328,21 @@ int vulkan_end(void) {
         // Work can wait for a signal that the program would have given. It is then left where it is, and so is its device.
         dispatch_semaphore_t idle = dispatch_semaphore_create(0);
         PFN_vkDeviceWaitIdle wait = devices[i].DeviceWaitIdle;
-        if (!gpu_lost) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ wait(dev); dispatch_semaphore_signal(idle); });
-        if (!gpu_lost && dispatch_semaphore_wait(idle, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC))) { NSLog(@"vulkan: the graphics chip still waits for the program"); return n; }
+        if (!gpu_lost) {
+            __block VkResult result;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                result = wait(dev);
+                dispatch_semaphore_signal(idle);
+            });
+            if (dispatch_semaphore_wait(idle, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC))) {
+                NSLog(@"vulkan: the graphics chip still waits for the program");
+                return -1;
+            }
+            if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) {
+                NSLog(@"vulkan: could not confirm idle (%d)", result);
+                return -1;
+            }
+        }
         n += drop_device(&devices[i]);
     }
     if (surfaces) {
