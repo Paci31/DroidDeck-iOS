@@ -148,8 +148,8 @@ EX bool SteamInput_Send(const char *name, const uint8_t *report, uint32_t size) 
     if (n >= 0 && size == sizeof pad_now[n]) {
         os_unfair_lock_lock(&lock);
         memcpy(pad_now[n], report, size);
-        // Up is negative in the reports Steam makes for a Mac, and positive for Windows. ~ also turns the lowest value into the highest.
-        for (int at = 8; at <= 12; at += 4) { int16_t y; memcpy(&y, pad_now[n] + at, 2); y = ~y; memcpy(pad_now[n] + at, &y, 2); }
+        // Up is negative in the reports Steam makes for a Mac, and positive for Windows. Keep exact rest at zero and map the lowest value to the highest.
+        for (int at = 8; at <= 12; at += 4) { int16_t y; memcpy(&y, pad_now[n] + at, 2); if (y) y = ~y; memcpy(pad_now[n] + at, &y, 2); }
         bool all = follow_order();
         int slot = place[n];
         os_unfair_lock_unlock(&lock);
