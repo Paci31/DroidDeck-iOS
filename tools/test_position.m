@@ -51,10 +51,11 @@ int main(void) { @autoreleasepool {
         if (stick(v) != original) return 3;
     }
     int overlaps = 0, outside = 0, centers = 0;
-    const CGSize portrait[] = {{430,932}, {390,844}, {768,1024}, {834,1194}};
-    for (int i = 0; i < 4; ++i) for (int j = 0; j < 3; ++j) {
-        v.bounds = (CGRect){CGPointZero, portrait[i]};
-        v.edges = UIEdgeInsetsMake(24, 0, 20, 0);
+    const CGSize compact[] = {{430,932}, {390,844}, {768,1024}, {834,1194},
+                              {600,600}, {620,600}, {512,498}, {740,720}};
+    for (int i = 0; i < 8; ++i) for (int j = 0; j < 3; ++j) {
+        v.bounds = (CGRect){CGPointZero, compact[i]};
+        v.edges = UIEdgeInsetsMake(24, i == 5 ? 44 : 0, 20, i == 7 ? 44 : 0);
         for (int k = 0; k < 3; k++) {
             [SAVED registerDefaults:@{@"controlsSize":@(scales[j]), @"controlsInset":@(24*k),
                                       @"controlsTrackpad":@(i%2)}];
@@ -71,7 +72,7 @@ int main(void) { @autoreleasepool {
             }
         }
     }
-    printf("portrait centers=%d cross overlaps=%d outside=%d\n", centers, overlaps, outside);
+    printf("compact centers=%d cross overlaps=%d outside=%d\n", centers, overlaps, outside);
     printf("moved=%d/24 centers=%d missed=%d clippedX=%d\n",moved,total,missed,clipped);
     return overlaps || outside || moved < 16 || missed || clipped;
 }}
