@@ -401,7 +401,7 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
     UIButton *more = [self link:@"Choose" does:^{ own_game_add(self, ^(NSString *what, bool busy) { self.copied = what; self.copying = busy; [self refresh]; }); }];
     UIButtonConfiguration *look = more.configuration; look.contentInsets = NSDirectionalEdgeInsetsZero; more.configuration = look;
     more.enabled = !self.copying;
-    [games addObject:row(nil, @"Add a game", self.copied ?: @"Its folder, from the Files app", more)];
+    [games addObject:row(nil, @"Add a game", self.copied ?: @"Go into its folder, then tap Open", more)];
     [self add:card(games) space:12];
 
     [self add:[self title:@"On-screen controls"] space:8];
