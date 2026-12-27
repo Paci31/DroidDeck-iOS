@@ -1315,16 +1315,22 @@ static CALayer *winios_layer_for(HWND hwnd, bool create) {
 # The real server saves the registry as it ends. Without that, what a game wrote in its last half minute was lost, and many save their options as they quit.
 # It also ends what still runs first (end_all_programs, above), and goes on for half a second, to answer a thread that was only just starting.
 swap("build/wineserver/fd_ios.c", [
+    ("        while (active_users)\n        {\n            extern volatile int stop_programs_wanted;",
+     "        unsigned long long stop_at = 0;\n        while (active_users)\n        {\n            extern volatile int stop_programs_wanted;"),
     ("""            if (g_wineserver_should_stop)
             {
-""", """            static unsigned long long stop_at;
-            if (g_wineserver_should_stop)
+""", """            /* Use the same deadline decision for the last pass and for leaving
+             * the loop. A non-final pass may skip threads still starting up. */
+            int last = 0;
+            if (stop_at || g_wineserver_should_stop)
             {
                 extern void end_all_programs( int last );
-                if (!stop_at) stop_at = clock_gettime_nsec_np( CLOCK_MONOTONIC ) + 500000000ull;
-                end_all_programs( clock_gettime_nsec_np( CLOCK_MONOTONIC ) >= stop_at );
+                unsigned long long now = clock_gettime_nsec_np( CLOCK_MONOTONIC );
+                if (!stop_at) stop_at = now + 500000000ull;
+                last = now >= stop_at;
+                end_all_programs( last );
             }
-            if (stop_at && clock_gettime_nsec_np( CLOCK_MONOTONIC ) >= stop_at)
+            if (last)
             {
                 extern void flush_registry(void);
                 flush_registry();
