@@ -136,6 +136,7 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 @property(nonatomic) UIProgressView *bar;
 @property(nonatomic) NSString *problem, *drawn, *copied;
 @property(nonatomic) NSTimer *watch;
+@property(nonatomic) NSUInteger checkGeneration;
 @property(nonatomic) int vpn;  // 1 on, 0 off, -1 not known yet
 @property(nonatomic) bool busy, copying, started, starting, asking, broken, looking;
 @end
@@ -156,6 +157,7 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
     return unlock_possible() && (chosen ? chosen.boolValue : unlock_paired() || ![self stikdebug]);
 }
 - (void)useOwn:(bool)own {
+    ++self.checkGeneration;
     [SAVED setBool:own forKey:@"unlockItself"];
     self.problem = nil;
     [self refresh];
@@ -218,10 +220,15 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 }
 // Whether the VPN is on, as long as that matters here
 - (void)look {
-    if (self.looking || self.starting || self.vpn == 1 || ![self own] || !unlock_paired() || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    if (self.looking || self.started || self.starting || self.vpn == 1 || ![self own] || !unlock_paired() || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    NSUInteger generation = self.checkGeneration;
     self.looking = true;
     unlock_look(^(int outcome) {
         self.looking = false;
+        // Returning from another app or changing pairing can invalidate an in-flight check.
+        if (self.started || self.starting || ![self own] ||
+            UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+        if (generation != self.checkGeneration) { [self look]; return; }
         self.vpn = outcome == UNLOCK_DONE;
         if (self.vpn == 1) [SAVED setBool:YES forKey:@"setUp"];
         if (outcome == UNLOCK_NOT_PAIRED) { unlock_forget(); self.problem = NOT_PAIRED; }
@@ -230,6 +237,7 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 }
 // Back from another app
 - (void)again {
+    ++self.checkGeneration;
     if (self.vpn == 1) self.vpn = -1;
     [self look];
     [self refresh];
@@ -424,6 +432,7 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 // Doing
 
 - (void)go:(bool)starting {
+    ++self.checkGeneration;
     self.starting = starting;
     self.doing.text = @"Starting Steam";
     [self refresh];
@@ -434,6 +443,7 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
     [self go:false];
 }
 - (void)reset:(bool)steam {
+    ++self.checkGeneration;
     unlock_forget();
     for (NSString *key in @[@"setUp", @"vpnProfile", @"unlockItself", @"startAtOnce"]) [SAVED removeObjectForKey:key];
     if (steam) valve_forget();
@@ -443,6 +453,7 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 }
 - (void)addProfile { [SAVED setBool:YES forKey:@"vpnProfile"]; open_page(VPN_PROFILE); }
 - (void)pair {
+    ++self.checkGeneration;
     pair_begin(^{ open_page(@"App-prefs:"); }, ^(NSString *problem) {
         self.problem = problem;
         [self refresh];
