@@ -22,7 +22,7 @@ static NSString *in_use;     // version number
 
 static NSString *at(NSString *version, NSString *name) { return [[base stringByAppendingPathComponent:version] stringByAppendingPathComponent:name]; }
 static bool has(NSString *version, NSString *name) { return [FM fileExistsAtPath:at(version, name)]; }
-static void mark(NSString *version, NSString *name) { [NSData.data writeToFile:at(version, name) atomically:YES]; }
+static bool mark(NSString *version, NSString *name) { return [NSData.data writeToFile:at(version, name) atomically:YES]; }
 
 // The programs, and everything meant for all systems (pages, pictures, sounds, texts)
 static bool wanted(NSString *package) {
@@ -339,7 +339,7 @@ EX NSString *valve_for_windows(void) { return in_use ? at(in_use, [FOR_WINDOWS s
 // Steam's pages are on screen: this version works. Only it and one older working version are kept.
 EX void valve_works(void) {
     if (!in_use || has(in_use, @"good")) return;
-    mark(in_use, @"good");
+    if (!mark(in_use, @"good")) return;
     probe_log("Steam %s works", in_use.UTF8String);
     int older = 0;
     for (NSString *v in versions())
