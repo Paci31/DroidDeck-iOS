@@ -304,6 +304,8 @@ static void reset_layout(void) {
     UIEdgeInsets edge = self.safeAreaInsets;
     CGFloat side = MAX(MAX(edge.left, edge.right) - 24, 10), k = [SAVED floatForKey:@"controlsSize"] * MIN(all.height / 430, 1.4), W = all.width, H = all.height;
     if (shown()) {
+        // In portrait the height-based scale alone can put the two sticks on the same side.
+        if (W < H) k = MIN(k, MAX(0, W / 2 - side) / 318);
         // Leave the four middle buttons clear of both 200-point thumb clusters.
         CGFloat inset = [SAVED floatForKey:@"controlsInset"];
         if (inset > 0) {
