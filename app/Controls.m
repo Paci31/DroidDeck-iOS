@@ -205,6 +205,11 @@ static NSString *place(void) { return show_game && game_shown ? @"controlsInGame
 static bool keyboard;  // Steam's is open. It needs the room, and is for fingers.
 static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
 
+// Keep the player's input mode and per-screen visibility preferences.
+static void reset_layout(void) {
+    for (NSString *key in @[@"controlsInset", @"controlsSize", @"controlsAlpha"])
+        [SAVED removeObjectForKey:key];
+}
 @implementation ControlsView
 - (instancetype)initWithFrame:(CGRect)f {
     self = [super initWithFrame:f];
@@ -247,6 +252,7 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
         [UIMenu menuWithTitle:@"Size" children:@[choice(@"Small", @"controlsSize", .85), choice(@"Medium", @"controlsSize", 1), choice(@"Large", @"controlsSize", 1.15)]],
         [UIMenu menuWithTitle:@"Visibility" children:@[choice(@"Faint", @"controlsAlpha", .35), choice(@"Medium", @"controlsAlpha", .6), choice(@"Strong", @"controlsAlpha", .9)]],
         option(@"Right trackpad instead of stick", @"controlsTrackpad"), option(@"Back buttons", @"controlsBack"), option(@"Vibrate when touched", @"controlsTap"), option(@"Rumble", @"controlsRumble"),
+        [UIAction actionWithTitle:@"Reset Layout" image:nil identifier:nil handler:^(UIAction *a) { reset_layout(); [self rebuild]; }],
         [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[option(@"Start Steam when the app opens", @"startAtOnce")]]]];
 }
 - (Control *)add:(Kind)kind title:(NSString *)title low:(uint32_t)low high:(uint32_t)high at:(CGPoint)at size:(CGSize)size {
