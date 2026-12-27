@@ -49,7 +49,7 @@ static Window **last_window;
 // One page: a Chromium browser, the window it belongs to and the layers that show it.
 typedef struct Page {
     cef_render_handler_t render;  // must be first
-    cef_client_t *client;
+    _Atomic(cef_client_t *) client;
     cef_browser_host_t *host;
     Window *window;
     CFTypeRef view;
@@ -82,7 +82,7 @@ static cef_rect_t rect_of(Page *p) {  // on the screen, from its top left corner
 }
 static void place(Page *p) {  // main thread
     CALayer *l = (__bridge CALayer *)p->layer, *q = (__bridge CALayer *)p->popup;
-    if (!placed(p)) { [l removeFromSuperlayer]; return; }
+    if (!p->client || !placed(p)) { [l removeFromSuperlayer]; return; }
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     cef_rect_t at = rect_of(p);
     l.frame = CGRectMake(at.x, at.y, at.width, at.height);
@@ -219,14 +219,15 @@ static Page *page_for(cef_client_t *client, Window *w, PageView *in, cef_rect_t 
     p->layer = CFBridgingRetain(l); p->popup = CFBridgingRetain(q);
     if (w) w->page = p;
     for (int i = 0; i < 128; i++) if (!pages[i]) { pages[i] = p; break; }
-    dispatch_async(dispatch_get_main_queue(), ^{ [screen.layer addSublayer:l]; place(p); });
+    dispatch_async(dispatch_get_main_queue(), ^{ if (p->client) { [screen.layer addSublayer:l]; place(p); } });
     return p;
 }
 static void view_changed(PageView *v, bool sized) {
     Page *p = v.page;
-    if (!p || p->window) return;
+    if (!p || p->window || !p->client) return;
     if (sized && p->host) p->host->was_resized(p->host);
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (!p->client) return;
         if (placed(p)) [screen.layer insertSublayer:(__bridge CALayer *)p->layer atIndex:v.behind ? 0 : (unsigned)screen.layer.sublayers.count];
         place(p);
     });
@@ -246,6 +247,7 @@ static void view_changed(PageView *v, bool sized) {
 - (void)removeFromSuperview { self.superview = nil; view_changed(self, false); }
 - (void)addSubview:(PageView *)v { [self addSubview:v positioned:1 relativeTo:nil]; }
 - (void)addSubview:(PageView *)v positioned:(NSInteger)where relativeTo:(id)other {
+    if (v.page && !v.page->client) return;
     v.superview = self; v.behind = where < 0;
     probe_log("page view %p: %s", v, where < 0 ? "to the back" : "to the front");
     view_changed(v, false);
