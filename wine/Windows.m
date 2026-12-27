@@ -262,7 +262,12 @@ __attribute__((visibility("default"))) bool windows_start(const char *files, con
         int bad = wineserver_start(place);
         for (int i = 0; !bad && i < 500 && !__atomic_load_n(&wineserver_ready, __ATOMIC_ACQUIRE); i++) usleep(20000);
         if (bad || !wineserver_ready) note("windows: the server did not start (%d)", bad = bad ? bad : -1);
-        else { give_room(); bad = wine_process_start(place); }
+        else {
+            give_room();
+            bad = wine_process_start(place);
+            // Only a successfully started client takes over stopping and joining the server.
+            if (bad) wineserver_stop();
+        }
         note("windows: %s in %s: %s", getenv("MADEIRA_EXE"), place, bad ? "did not start" : "started");
         while (!bad && wine_process_is_running()) usleep(100000);
         int code = bad ? bad : wine_process_exit_code();
