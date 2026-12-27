@@ -310,10 +310,14 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
         [self add:BUTTON title:@"B" low:PAD_B high:0 at:right(x - d, y) size:round];
         [self add:BUTTON title:@"X" low:PAD_X high:0 at:right(x + d, y) size:round];
         [self add:BUTTON title:@"Y" low:PAD_Y high:0 at:right(x, y + d) size:round];
-        [self add:BUTTON title:@"L2" low:PAD_L2 high:0 at:left(42, 395) size:shoulder];
-        [self add:BUTTON title:@"L1" low:PAD_L1 high:0 at:left(42, 340) size:shoulder];
-        [self add:BUTTON title:@"R2" low:PAD_R2 high:0 at:right(42, 395) size:shoulder];
-        [self add:BUTTON title:@"R1" low:PAD_R1 high:0 at:right(42, 340) size:shoulder];
+        // Large controls can put the entire top row outside a landscape window.
+        // Keep both rows above the face buttons without shrinking the sticks.
+        CGFloat top = MAX(edge.top + shoulder.height / 2, H - 395 * k);
+        CGFloat bottom = MAX(top + shoulder.height + 2, H - 340 * k);
+        [self add:BUTTON title:@"L2" low:PAD_L2 high:0 at:CGPointMake(side + 42 * k, top) size:shoulder];
+        [self add:BUTTON title:@"L1" low:PAD_L1 high:0 at:CGPointMake(side + 42 * k, bottom) size:shoulder];
+        [self add:BUTTON title:@"R2" low:PAD_R2 high:0 at:CGPointMake(W - side - 42 * k, top) size:shoulder];
+        [self add:BUTTON title:@"R1" low:PAD_R1 high:0 at:CGPointMake(W - side - 42 * k, bottom) size:shoulder];
         [self add:BUTTON title:@"⧉" low:PAD_VIEW high:0 at:CGPointMake(W / 2 - 92 * k, H - 24 * k) size:small];
         [self add:BUTTON title:@"STEAM" low:PAD_STEAM high:0 at:CGPointMake(W / 2 - 27 * k, H - 24 * k) size:CGSizeMake(66 * k, 28 * k)];
         [self add:BUTTON title:@"•••" low:0 high:PAD_HIGH_QUICK at:CGPointMake(W / 2 + 37 * k, H - 24 * k) size:small];
