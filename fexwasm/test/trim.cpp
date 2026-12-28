@@ -29,5 +29,18 @@ int main() {
         assert(!m.slotOf[count - 1]);
     }
     printf("peak=%u retained=%zu slots=%u\n", peak, m.slabs.size(), m.used);
-    return m.slabs.size() > 1 || m.used != 0;
+    // A new burst one crossing before reclamation must get a full grace period.
+    for (unsigned u = 0; u < count; ++u) assert(m.touch(u));
+    for (unsigned u = 0; u < count; ++u) m.drop(u);
+    for (unsigned n = 0; n < Native::kQuiet; ++n) assert(!scan().length);
+    const bool warm = m.slabs.size() == peak;
+    assert(m.touch(0));
+    ++pages[0];
+    assert(scan().length);
+    m.drop(0);
+    for (unsigned n = 0; n < Native::kQuiet; ++n) assert(!scan().length);
+    const bool reused = m.slabs.size() == peak;
+    assert(!scan().length);
+    printf("warm=%d reused=%d retained=%zu\n", warm, reused, m.slabs.size());
+    return !warm || !reused || m.slabs.size() > 1 || m.used != 0;
 }
