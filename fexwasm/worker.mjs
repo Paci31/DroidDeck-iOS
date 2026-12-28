@@ -80,9 +80,12 @@ export async function run(thread, memory, helpersModule, platform) {
         answer[9] = calls.length;
         for (let i = 0; i < 5; i++) answer[10 + i] = words[result + 4 + i]; // for the trace
         if (calls.length) platform.write(calls, HALF + BODY + ROOM);
-        outbox.set(bytes.subarray(base, base + STATE), 64);
+        // Link::finish only consumes state on the final guest reply.
+        // A control acknowledgement without changes needs just the header.
+        const headerOnly = !changes && (kind === Install || kind === Forget || kind === Part || kind === Query);
+        if (!headerOnly) outbox.set(bytes.subarray(base, base + STATE), 64);
         if (changes) { outbox.set(bytes.subarray(box, box + changes), BODY); platform.write(outbox.subarray(0, BODY + changes), HALF); }
-        else platform.write(outbox.subarray(0, 64 + STATE), HALF);
+        else platform.write(outbox.subarray(0, headerOnly ? 64 : 64 + STATE), HALF);
         answer[0] = sequence;
         platform.write(outbox.subarray(0, 4), HALF);
     };
@@ -116,7 +119,10 @@ export async function run(thread, memory, helpersModule, platform) {
         unlink(had);
         dropped.push(had.unit);
         const n = had.slots;
-        for (let i = 0; i < n; i++) table.set(had.slot + i, null);
+        for (let i = 0; i < n; i++) {
+            table.set(had.slot + i, null);
+            owner[had.slot + i] = null; // release entries and ways even if no future unit fits
+        }
         units.delete(had.unit);
         if (!free.has(n)) free.set(n, []);
         free.get(n).push(had.slot);
