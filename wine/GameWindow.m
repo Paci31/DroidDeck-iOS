@@ -247,8 +247,9 @@ static void game_window_compose(int now) {
 
 // What the player chose in Steam's menu for performance (app/Gamescope.m). Main thread only, as the rest.
 __attribute__((visibility("default"))) void gamescope_set(int fps, int filter, int scaler, int sharpness) {
+    bool layout = gamescope_wants.filter != filter || gamescope_wants.scaler != scaler;
     gamescope_wants = (GamescopeWants){fps, filter, scaler, sharpness};
-    [window.rootViewController.view setNeedsLayout];
+    if (layout) [window.rootViewController.view setNeedsLayout];
 }
 UIWindow *game_window(void) { return window; }  // for Windows' own dialogs, see changes.py
 void game_window_show(void) {
