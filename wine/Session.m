@@ -184,6 +184,24 @@ static int let_go(uint64_t from, uint64_t to) {
     }
     return give_back(from, to - from);
 }
+// iOS never lets go of code from a signed file once it has been mapped to run. Such pieces are the same for the next program, and cost no memory of their own.
+static bool only_code_stays(vm_address_t at, vm_address_t to) {
+    bool only = true;
+    while (at < to) {
+        vm_size_t size = 0;
+        natural_t depth = 0;
+        struct vm_region_submap_info_64 about;
+        mach_msg_type_number_t n = VM_REGION_SUBMAP_INFO_COUNT_64;
+        if (vm_region_recurse_64(mach_task_self(), &at, &size, &depth, (vm_region_recurse_info_t)&about, &n) || at >= to) break;
+        errno = 0;
+        if (let_go(at, MIN(at + size, to)) && !(errno == EACCES && about.protection == (VM_PROT_READ | VM_PROT_EXECUTE))) {
+            if (only) note("windows: %lu KB at %lx stay (kind %d, access %d of %d, errno %d)", size >> 10, at, about.user_tag, about.protection, about.max_protection, errno);
+            only = false;
+        }
+        at += size;
+    }
+    return only;
+}
 static uint64_t free_places(void) {
     uint64_t all = 0;
     check_places();
@@ -199,7 +217,7 @@ static uint64_t free_places(void) {
     places = 0;
     os_unfair_lock_unlock(&places_lock);
     for (int i = 0; i < n; i++) {
-        if (let_go(gone[i].from, gone[i].to)) unclean = true;
+        if (let_go(gone[i].from, gone[i].to) && !only_code_stays(gone[i].from, gone[i].to)) unclean = true;
         else all += gone[i].to - gone[i].from;
     }
     REAL(free)(gone);
@@ -465,13 +483,17 @@ static bool threads_left(bool helpers_too, int patience) {  // some helpers star
 }
 
 // Thread keys: a process has only 512.
-enum { KEYS = 64 };
-static pthread_key_t key[KEYS];
-static int keys;
+enum { KEYS = 512 };
+static volatile bool key[KEYS];
 int pthread_key_create(pthread_key_t *new, void (*end)(void *)) {
-    int bad = REAL(pthread_key_create)(new, end), i;
-    if (!bad && started && WINE && (i = __atomic_fetch_add(&keys, 1, __ATOMIC_RELAXED)) < KEYS) key[i] = *new;
+    int bad = REAL(pthread_key_create)(new, end);
+    if (!bad && started && WINE && *new < KEYS) key[*new] = true;
     return bad;
+}
+// The system gives a number that is free again to anybody, such as WebKit.
+int pthread_key_delete(pthread_key_t old) {
+    if (old < KEYS) key[old] = false;
+    return REAL(pthread_key_delete)(old);
 }
 
 // Sound goes on until its unit is closed, and asks the program's memory for more.
@@ -631,6 +653,8 @@ void session_end(void (*signals)(void)) {
     put_back_standard();
     if (left) { unclean = true; name_threads("did not end"); return; }
     ios_pool_end_session();
+    void (*pages)(void) = dlsym(RTLD_SELF, "fexwasm_stop");  // fexwasm/wine/host.mm
+    if (pages) pages();
     int metal = vulkan_end();
     if (metal < 0) { unclean = true; note("windows: Vulkan shutdown incomplete"); return; }
     metal += release_objects();
@@ -639,8 +663,7 @@ void session_end(void (*signals)(void)) {
     uint64_t freed = free_places();
     if (unclean) { note("windows: address cleanup incomplete"); return; }
     restore_variables();
-    for (int i = 0; i < keys && i < KEYS; i++) pthread_key_delete(key[i]);
-    keys = 0;
+    for (int i = 0; i < KEYS; i++) if (key[i]) pthread_key_delete(i);
     size_t in_heap = drop_heap();
     note("windows: cleaned up in %.0f ms: %zu MB of heap, %llu MB of addresses, %d files (%d more open than before), %d references to Metal's objects", (CFAbsoluteTimeGetCurrent() - began) * 1000, in_heap >> 20, freed >> 20, files, open_files() - files_before, metal);
 }

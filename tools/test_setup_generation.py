@@ -21,6 +21,7 @@ static bool unlock_paired(void){return paired;}
 @end
 static Status *state;
 #define NOT_PAIRED @"expired"
+enum {HOME};
 #define SAVED prefs
 static NSMutableDictionary *prefs;
 @interface NSMutableDictionary (Testing)
@@ -32,14 +33,14 @@ static NSMutableDictionary *prefs;
 @interface Setup : NSObject
 @property NSString *problem;
 @property int vpn;
-@property bool looking,started,starting,asking;
+@property bool looking,started,starting,asking,signedStart,downloadingSigned;
 '''
 code+='\n'.join(line for line in s.splitlines() if line.startswith('@property') and 'Generation' in line)
 code+='''
 @end
 @implementation Setup
 -(bool)own {return prefs[@"unlockItself"]?[prefs[@"unlockItself"] boolValue]:own;}
--(void)refresh {}
+-(void)refresh {} -(int)page {return HOME;}
 -(void)stop:(NSString*)s {abort();}
 '''
 for m in ('look {','again {','reset:','useOwn:'):

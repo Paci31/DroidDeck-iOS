@@ -1,0 +1,66 @@
+// A guest thread's worker: opens the file that the app maps, and runs worker.mjs on it.
+import { borrower, run } from "./worker.mjs";
+import { later } from "./later.mjs";
+const ask = path => { const x = new XMLHttpRequest(); x.open("GET", path, false); x.send(); return x.responseText; };
+onmessage = async ({ data: { p, thread, memory, helpers, bells, flags } }) => {
+    const shared = borrower(flags, data => postMessage(data));
+    onmessage = ({ data }) => shared.message(data);
+    const say = s => ask(`/log?p=${p}&s=${encodeURIComponent(`thread ${thread}: ${s}`)}`);
+    try {
+        const name = `${p}-${thread}-${Date.now()}`, size = 8 << 20;
+        const root = await navigator.storage.getDirectory();
+        const file = await (await root.getFileHandle(name, { create: true })).createSyncAccessHandle();
+        file.truncate(size + 4096);
+        file.write(new TextEncoder().encode(name), { at: size });
+        file.flush();
+        const answer = ask(`/channel?p=${p}&n=${thread}&magic=${name}`);
+        if (answer !== "ok") throw Error(answer);
+        const tables = JSON.parse(ask(`/later?p=${p}&n=${thread}`));
+        const bell = thread * 16;
+        let since = 0, rung = 0;
+        const seen = new Map();
+        let count = 0;
+        const sample = (pc, x87) => {
+            if (!Atomics.load(bells, 1)) return;
+            seen.set(pc, (seen.get(pc) ?? 0) + 1);
+            if (++count < 500) return;
+            say(`x87 mode ${x87.toString(16)}, hot ` + [...seen].sort((a, b) => b[1] - a[1]).slice(0, 16).map(([at, n]) => `${at.toString(16)}:${n}`).join(" "));
+            seen.clear();
+            count = 0;
+        };
+        await run(thread, memory, helpers, {
+            sample, later: tables && later(tables, bells, thread, new Uint8Array(memory.buffer), new Uint32Array(memory.buffer), say),
+            say, shared,
+            paused: () => Atomics.load(bells, bell + 3) && Atomics.exchange(bells, bell + 3, 0),
+            // Garbage that counts makes WebKit look for what is unused. It frees modules when their thread is idle, which this one never is, or when new
+            // ones need the places.
+            collect: async count => {
+                const from = performance.now(), some = new WeakRef({});
+                let tries = 0;
+                do {
+                    try { for (let i = 0; i < 8; i++) new ArrayBuffer(64 << 20); } catch {} // other threads do the same
+                    await new Promise(done => setTimeout(done, 5));
+                } while (some.deref() && ++tries < 20);
+                const between = performance.now();
+                const places = [];
+                while (count--) places.push(new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]))));
+                if (Atomics.load(bells, 1)) say(`collected in ${(between - from).toFixed(0)} ms, ${tries} tries, ${places.length} places in ${(performance.now() - between).toFixed(0)} ms`);
+            },
+            read: (view, at) => file.read(view, { at }),
+            write: (view, at) => file.write(view, { at }),
+            idle: spins => {
+                if (!spins) { rung = Atomics.load(bells, bell); since = 0; }
+                if (spins < 1000) return;
+                if (!since) since = performance.now();
+                const asleep = performance.now() - since;
+                // The app rings when its last answer is more than 100 ms old. That takes milliseconds.
+                Atomics.wait(bells, bell, rung, asleep < 2 ? 0.05 : asleep < 10 ? 0.1 : asleep < 120 ? 0.5 : 50);
+            },
+        });
+        file.close();
+        await root.removeEntry(name);
+    } catch (e) {
+        say(e.stack ? `${e} ${e.stack}` : String(e));
+    }
+    postMessage("over");
+};
