@@ -123,6 +123,8 @@
     tell();
     return [];
   };
+  // Switch to Desktop: the phone's home screen is the nearest there is to one, so this closes the app, as Shutdown does.
+  wire.services["SteamOSManager.SwitchToDesktop#1"] = () => { setTimeout(() => SteamClient.User.StartShutdown(true)); return []; };
   // Night mode, which the client itself keeps, and turns on and off by its schedule. Steam makes three numbers of it for gamescope, which multiplies the
   // red, green and blue of the whole display (calcNightModeMult there).
   const at_night = (message) => {
