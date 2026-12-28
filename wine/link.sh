@@ -1,6 +1,8 @@
 # Part of inside.sh: everything together, with Madeira's own iPhone code around it, as a library for our app (out/libwindows.dylib).
 link() {
   local A=app/Madeira O=/work/obj f n x
+  local key
+  key=$(python3 /ours/link_stamp.py) || return 1
   local F=(-arch arm64 -miphoneos-version-min=17.0 -O2 -fobjc-arc -fblocks -Wno-everything -DmainBundle=windowsBundle
            -I$A -I$A/Winios -Ibuild -I$W/include -I$W/build-macos/include)
   local dx=(); if [ -f $A/libdxmt_combined.a ]; then dx=($A/libdxmt_combined.a); else F+=(-DNO_DXMT); fi
@@ -9,7 +11,10 @@ link() {
     for x in $(sed -n '/^build src.gallium.targets.osmesa.libOSMesa.8.dylib/,/^$/s/^ LINK_ARGS = //p' $M/build.ninja); do case $x in src/*.a) gl+=($M/$x) ;; -Wl,-force_load) gl+=($x) ;; esac; done
     gl+=($M/src/gallium/targets/osmesa/*.p/*.o -Wl,-force_load $V '-Wl,-U,_OBJC_CLASS_$_MTLResidencySetDescriptor')  # the class is not in our SDK, and not on every iPhone
   fi
-  mkdir -p $O; rm -f $O/bad $O/{Windows,GameWindow}.m.o
+  mkdir -p $O; rm -f $O/bad /ours/out/windows.link
+  # A checkout can restore older mtimes. Rebuild the small set of local sources,
+  # including those that picked up a changed header, before recording their key.
+  for f in /ours/*.m; do rm -f "$O/$(basename "$f").o"; done
   for f in $A/{WineProcessBridge,WineServerBridge,IOSDisplayShim,PadOutput,PhonePointer}.m $A/{JITAllocator,PrefixExtractor,wine_stubs}.c \
            $A/Winios/*.m $A/Winios/*.c /ours/*.m; do
     n=$(basename $f); x=(); case $f in /ours/*) x=(-UmainBundle -I/work/moltenvk/MoltenVK/include) ;; *.c) x=(-fno-objc-arc) ;; esac
@@ -25,5 +30,6 @@ link() {
     -liconv -lz -lsqlite3 -lresolv -lc++ "${fw[@]}" -Wl,--error-limit=0 -Wl,-map,$O/map -o /ours/out/libwindows.dylib 2> $O/link.err || {
       grep -oE "undefined symbol: .*" $O/link.err | sort | uniq -c | head -90; grep error $O/link.err | grep -v undefined | head -20; return 1; }
   python3 /ours/state.py $O/map /ours/out/windows.state || return 1
+  python3 /ours/link_stamp.py "$key" || return 1
   ls -la /ours/out/libwindows.dylib; cp /ours/out/libwindows.dylib /to/  # for tools/stacks.py, which reads its names
 }

@@ -2,6 +2,7 @@
 By itself it makes the one that the app downloads: it goes into the release that app/windows-pack.json then names. dev: dev.zip, for dev.sh."""
 from pathlib import Path
 from kosmickrisp import receipt
+import link_stamp
 import hashlib, json, os, sys, zipfile
 
 dev = sys.argv[1:] == ["dev"]
@@ -24,10 +25,13 @@ if not driver.is_file():
     raise SystemExit("Missing KosmicKrisp driver. Run bash wine/make.sh vulkan before pack.")
 data = driver.read_bytes()
 receipt.check(driver.parent, data)
+verified = link_stamp.checked()
+verified[receipt.driver] = data
+files.update({name: driver.parent / name for name in verified})
 to = "/to/dev.zip" if dev else "/to/windows.zip"
 with zipfile.ZipFile(to, "w") as z:
     for name in sorted(files):
-        content = data if name == receipt.driver else Path(files[name]).read_bytes()
+        content = verified[name] if name in verified else Path(files[name]).read_bytes()
         z.writestr(zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0)), content, zipfile.ZIP_DEFLATED, 1 if dev else 9)
     if dev:
         z.writestr("version", "dev")
