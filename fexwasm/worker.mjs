@@ -116,7 +116,10 @@ export async function run(thread, memory, helpersModule, platform) {
         unlink(had);
         dropped.push(had.unit);
         const n = had.slots;
-        for (let i = 0; i < n; i++) table.set(had.slot + i, null);
+        for (let i = 0; i < n; i++) {
+            table.set(had.slot + i, null);
+            owner[had.slot + i] = null; // release entries and ways even if no future unit fits
+        }
         units.delete(had.unit);
         if (!free.has(n)) free.set(n, []);
         free.get(n).push(had.slot);
