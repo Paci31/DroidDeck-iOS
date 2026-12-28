@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # build.sh: builds build/DroidDeck.ipa, unsigned; the tool that installs it on an iPhone signs it. Works with Xcode on a Mac and with LLVM and an
-# iPhoneOS SDK (src/sdks/*.sdk) elsewhere.
+# iPhoneOS SDK (src/sdks/*.sdk, or SDK=) elsewhere.
 #   build.sh code       only the code that dev.sh copies to the phone: build/app.dylib and build/libMacShim.dylib
 #   VERSION=1.2.3 build.sh
 set -e
@@ -10,11 +10,11 @@ export MSYS_NO_PATHCONV=1
 if command -v xcrun >/dev/null; then
   CC=(xcrun --sdk iphoneos clang) NM=(xcrun nm) PY=python3
 else
-  SDK=$(echo src/sdks/*.sdk) LLVM=${LLVM:-/c/Program Files/LLVM/bin}
-  CC=("$LLVM/clang" -isysroot "$SDK" -fuse-ld=lld) NM=("$LLVM/llvm-nm") PY=./venv/Scripts/python.exe
+  SDK=${SDK:-$(echo src/sdks/*.sdk)} LLVM=${LLVM:-/c/Program Files/LLVM/bin}
+  CC=("$LLVM/clang" -isysroot "$SDK" -fuse-ld=lld) NM=("$LLVM/llvm-nm") PY=${PY:-./venv/Scripts/python.exe}
 fi
 FLAGS=(--target=arm64-apple-ios16.0 -fobjc-arc -O1 -g0 -Wall -Wno-incompatible-library-redeclaration -Wno-arc-performSelector-leaks -Wno-unused-command-line-argument -Iapp -Iapp/cef)
-LIB=(-dynamiclib -undefined dynamic_lookup -Wl,-adhoc_codesign -Wl,-rpath,@loader_path -Wl,-rpath,@loader_path/links)
+LIB=(-dynamiclib -undefined dynamic_lookup -Wl,-adhoc_codesign -Wl,-rpath,@loader_path -Wl,-rpath,@loader_path/links -Wl,-rpath,@executable_path/Frameworks)
 FRAMEWORKS=(-framework UIKit -framework Foundation -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework QuartzCore -framework Metal
   -framework IOSurface -framework GameController -framework CoreHaptics -framework AVFAudio -framework AudioToolbox -framework UniformTypeIdentifiers)
 SHIM=(MacShim MacIpc SdlShim SdlWindows DeckPad SteamInput MacAbsent MacFiles MacDraw MacAudio)   # what a Mac has and an iPhone lacks
@@ -51,11 +51,12 @@ $PY app/genstubs.py app/stand-ins.txt build/have.txt build/Stubs.m app/stand-ins
 
 # The helper that unlocks the app, and its Rust part, of which the app has the pairing
 export CARGO_TARGET_DIR=$here/build/unlock-ios IPHONEOS_DEPLOYMENT_TARGET=16.0
-if [ -n "$SDK" ]; then export SDKROOT=$(cygpath -m "$PWD/$SDK") CC_aarch64_apple_ios=$(cygpath -m "$LLVM/clang.exe") AR_aarch64_apple_ios=$(cygpath -m "$LLVM/llvm-ar.exe"); fi
+if [ -n "$SDK" ]; then export SDKROOT=$(cd "$SDK" && pwd -W) CC_aarch64_apple_ios=$(cygpath -m "$LLVM/clang.exe") AR_aarch64_apple_ios=$(cygpath -m "$LLVM/llvm-ar.exe"); fi
 cargo build -q --release --target aarch64-apple-ios --manifest-path unlock/Cargo.toml
 RUST=(build/unlock-ios/aarch64-apple-ios/release/libunlock.a -framework Security -framework SystemConfiguration -Wl,-dead_strip -Wl,-S -Wl,-x)
 "${CC[@]}" "${FLAGS[@]}" -framework Foundation -Wl,-e,_NSExtensionMain -fapplication-extension unlock/helper.m "${RUST[@]}" -o build/UnlockHelper
 "${CC[@]}" "${FLAGS[@]}" "${FRAMEWORKS[@]}" -Wl,-export_dynamic $(objects "${SHELL_PARTS[@]}") "${RUST[@]}" -lz -o build/DroidDeck
 # Tools that install the app ask Apple for the rights that they find here. Only a Mac can write them; iloader gives this one by itself.
 if command -v codesign >/dev/null; then codesign -f -s - --entitlements app/DroidDeck.entitlements build/DroidDeck; fi
-$PY app/pack.py build/DroidDeck.ipa "${VERSION:-0.0.0}"
+# With Steam's signed files the package must not be mistaken for one to publish.
+$PY app/pack.py "build/DroidDeck${LOCAL_SIGNED_STEAM:+-local}.ipa" "${VERSION:-0.0.0}"
