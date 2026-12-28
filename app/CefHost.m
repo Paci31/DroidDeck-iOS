@@ -462,7 +462,7 @@ static cef_life_span_handler_t *CEF_CALLBACK my_life_span(cef_client_t *c) {
 __asm__(".section __TEXT,__const\n.globl _steam_play_js\n_steam_play_js:\n.incbin \"app/steam-play.js\"\n.incbin \"app/steam-gamescope.js\"\n.incbin \"app/steam-own.js\"\n.byte 0\n.text\n");
 extern const char steam_play_js[];
 extern NSString *steam_play_tools(void), *gamescope_screen(void);  // Gamescope.m
-extern void gamescope_wants(NSData *json), gamescope_keep(NSData *json);
+extern void gamescope_wants(NSData *json), gamescope_keep(NSData *json), volume_wants(NSData *said);
 static NSString *(*own_games_wanted)(void);  // OwnGames.m, in the program itself
 static void (*own_games_done)(NSData *);
 static cef_frame_t *steam_frame;
@@ -501,8 +501,8 @@ static int CEF_CALLBACK my_console(cef_display_handler_t *self, cef_browser_t *b
         dispatch_async(dispatch_get_main_queue(), ^{ controls_composition(state); });
         return 1;
     }
-    const struct { const char *name; void (*to)(NSData *); } said[] = {{"gamescope ", gamescope_wants}, {"gamescope-kept ", gamescope_keep}, {"own-game ", own_games_done}};
-    for (int i = 0; m && i < 3; i++) {
+    const struct { const char *name; void (*to)(NSData *); } said[] = {{"gamescope ", gamescope_wants}, {"gamescope-kept ", gamescope_keep}, {"own-game ", own_games_done}, {"volume ", volume_wants}};
+    for (int i = 0; m && i < sizeof said / sizeof *said; i++) {
         size_t n = strlen(said[i].name);
         if (m->length <= n || memcmp(m->str, said[i].name, n)) continue;
         NSData *json = [NSData dataWithBytes:m->str + n length:m->length - n];

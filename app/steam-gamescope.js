@@ -170,3 +170,23 @@
     const buttons = SteamClient.Input?.RegisterForControllerInputMessages((controller, button, pressed) => pressed === true && wake());
   }, 500);
 })();
+
+// Sound: on SteamOS the system's output is a device with a volume, and Valve's Mac client lists none. The one here is the iPhone, its volume is the
+// phone's, and the side buttons move Steam's slider with it (app/Gamescope.m).
+(() => {
+  const audio = window.SteamClient?.System?.Audio;
+  if (!audio) return;
+  let volume = SCREEN.volume;
+  const moved = new Set();
+  const iphone = () => ({ id: 1, sName: "iPhone", bHasOutput: true, bHasInput: false, flOutputVolume: volume, flInputVolume: 0, currentConfig: {},
+    availableConfigs: [], eConnectorType: 0, eBus: 0, bIsController: false, bSupportsHdmiCec: false });
+  audio.GetDevices = () => Promise.resolve({ activeOutputDeviceId: 1, activeInputDeviceId: -1, overrideOutputDeviceId: -1, overrideInputDeviceId: -1,
+    vecDevices: [iphone()] });
+  audio.SetDeviceVolume = (id, kind, to) => { volume = to; console.debug("volume " + to); return Promise.resolve({ result: 1 }); };
+  audio.RegisterForDeviceVolumeChanged = (f) => { moved.add(f); return { unregister: () => moved.delete(f) }; };
+  window.steamVolume = (to) => {
+    if (Math.abs(to - volume) < 0.001) return;
+    volume = to;
+    for (const f of moved) f(1, 1, to);  // 1: all of the device's outputs
+  };
+})();

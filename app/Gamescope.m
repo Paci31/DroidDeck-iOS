@@ -2,6 +2,8 @@
 // is MangoHud (mangohud/Meter.mm).
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
+#import <AVFAudio/AVFAudio.h>
+#import <MediaPlayer/MediaPlayer.h>
 #include "mangohud/Meter.h"
 
 extern void probe_log(const char *fmt, ...);
@@ -14,8 +16,37 @@ static bool game;
 
 // The display and what was chosen before, for Steam's page, which says here what to keep
 static NSString *const KEPT = @"gamescope";
+// The phone's volume, which is Steam's too. iOS tells it, and lets an app change it only through the slider of its own volume control.
+extern void steam_page_run(const char *script);  // CefHost.m
+@interface Volume : NSObject
+@end
+@implementation Volume
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)session change:(NSDictionary *)change context:(void *)context {
+    float to = [change[NSKeyValueChangeNewKey] floatValue];
+    dispatch_async(dispatch_get_main_queue(), ^{ steam_page_run([NSString stringWithFormat:@"window.steamVolume?.(%g)", to].UTF8String); });
+}
+@end
+void volume_wants(NSData *said) {
+    static MPVolumeView *control;
+    static float wanted;
+    static int asked;
+    wanted = [[NSString alloc] initWithData:said encoding:NSUTF8StringEncoding].floatValue;
+    if (!control) control = [[MPVolumeView alloc] initWithFrame:CGRectMake(-1000, -1000, 200, 40)];
+    if (!control.window) [UIApplication.sharedApplication.windows.firstObject addSubview:control];
+    int mine = ++asked;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20), dispatch_get_main_queue(), ^{
+        for (UIView *v in control.subviews)
+            if ([v isKindOfClass:UISlider.class]) ((UISlider *)v).value = wanted;
+    });
+    // While it is in the window the phone does not show its own volume bar for the side buttons.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (mine == asked) [control removeFromSuperview]; });
+}
+
 NSString *gamescope_screen(void) {
-    return [NSString stringWithFormat:@"{wide:%d,high:%d,hz:%d,kept:%@}", width, height, hz, [NSUserDefaults.standardUserDefaults stringForKey:KEPT] ?: @"{}"];
+    static Volume *volume;
+    if (!volume) [AVAudioSession.sharedInstance addObserver:volume = [Volume new] forKeyPath:@"outputVolume" options:NSKeyValueObservingOptionNew context:nil];
+    return [NSString stringWithFormat:@"{wide:%d,high:%d,hz:%d,volume:%g,kept:%@}", width, height, hz, AVAudioSession.sharedInstance.outputVolume,
+            [NSUserDefaults.standardUserDefaults stringForKey:KEPT] ?: @"{}"];
 }
 void gamescope_keep(NSData *json) {
     if (![[NSJSONSerialization JSONObjectWithData:json options:0 error:nil] isKindOfClass:NSDictionary.class]) return;
