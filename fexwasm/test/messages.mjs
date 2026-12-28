@@ -13,16 +13,30 @@ const memory = new WebAssembly.Memory({ initial: 65536, maximum: 65536, shared: 
 const views = new Map();
 const kinds = [17, 21, 18, 20, 16, 16, 19]; // Install miss, Forget, Part, Query, two Runs, Quit
 const request = new Uint32Array(16), replies = [];
-let index = 0;
+let index = 0, input, polls = 0;
 await run(0, memory, helpers, {
+    idle(spins) { assert.equal(spins, 0); },
     shared: { drop() {} },
     read(view, at) {
         if (!view.length) return;
+        if (at === 64) {
+            assert.equal(kinds[index], 16);
+            assert.equal(view.length, 3168);
+            if (input) assert.ok(input === view);
+            input = view;
+            view.fill(index === 4 ? 42 : 87, 0, 3001);
+            return;
+        }
         assert.equal(at, 0);
+        if (view.length === 4) {
+            // One stale poll before each publication.
+            new Uint32Array(view.buffer, view.byteOffset, 1)[0] = polls++ % 2 ? index + 1 : index;
+            return;
+        }
+        assert.equal(view.length, 64);
         request[0] = index + 1;
         request[1] = kinds[index];
         view.set(new Uint8Array(request.buffer));
-        if (view.length > 64) view.fill(index === 4 ? 42 : 87, 64, 80);
     },
     write(view, at) {
         assert.equal(at, 4 << 20);
@@ -36,8 +50,12 @@ await run(0, memory, helpers, {
             assert.equal(seq, index);
             replies.push([kind, view.length]);
             assert.equal(new Uint32Array(view.buffer)[9], 0); // no deferred calls or evictions
-            if (kind === 0) assert.equal(view[64], index === 4 ? 42 : 87);
+            if (kind === 0) {
+                assert.equal(view[64], index === 4 ? 42 : 87);
+                assert.equal(view[64 + 3000], view[64]);
+            }
         }
     }
 });
 assert.deepEqual(replies, [[17,64], [21,64], [18,64], [20,64], [0,3232], [0,3232]]);
+assert.equal(polls, kinds.length * 2);
