@@ -62,7 +62,14 @@ struct Native {
     void unwatch(uint32_t unit) { hooks.protect(unit, false); }
     uint32_t mark() { return 0; } // protection takes effect at once
     uint32_t finished() { return 0; }
-    void told(uint32_t unit) { sent[unit] = true; }
+    // Called under the memory lock. Budget queries also run outside it.
+    std::atomic<uint32_t> sentUnits{};
+    void told(uint32_t unit) {
+        if (!sent[unit]) {
+            sent[unit] = true;
+            sentUnits.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     uint8_t *into(uint32_t unit);
     void moved(uint32_t unit) { if (seconds[unit]) seconds[unit] = hooks.second(unit, seconds[unit]); single[unit] = false; }
     bool pinned(uint32_t unit) { return pins[unit] || shared[unit]; }

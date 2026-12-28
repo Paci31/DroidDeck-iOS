@@ -10,7 +10,7 @@ uint8_t *Native::twin(uint32_t slot) {
 }
 uint8_t *Native::into(uint32_t unit) {
     if (state[unit] == Unknown && !hooks.ready(unit)) return nullptr;
-    sent[unit] = true; // the guest wrote there
+    told(unit); // the guest wrote there
     if (state[unit] == Known && !pinned(unit) && !seconds[unit] && !single[unit] && hooks.second) {
         single[unit] = !(seconds[unit] = hooks.second(unit, nullptr));
         if (seconds[unit]) {
@@ -43,7 +43,7 @@ uint32_t Native::fresh(uint8_t *out, uint32_t room, bool &more) {
         const uint8_t *from = pinned(unit) ? twin(all.slotOf[unit] - 1) : at(unit); // what later comparisons start from
         const auto *p = reinterpret_cast<const uint64_t *>(from);
         if (!sent[unit] && std::all_of(p, p + kUnit / 8, [](uint64_t v) { return !v; })) continue;
-        sent[unit] = true;
+        told(unit);
         length += all.whole(unit, from, out + length);
     }
     return length;
@@ -168,8 +168,7 @@ void Runtime::hold(uint32_t unit, uint32_t cost, bool on) {
 bool Runtime::holds(uint32_t unit) { std::lock_guard g(holding); return holders.contains(unit); }
 uint64_t Runtime::room() {
     if (asked++ % 64 == 0) {
-        uint64_t guest = 0;
-        for (bool s : sync.sent) guest += uint64_t(s) << kUnitBits;
+        const uint64_t guest = uint64_t(sync.sentUnits.load(std::memory_order_relaxed)) << kUnitBits;
         uint64_t now = most > guest ? most - guest : 0;
         if (spare) now = std::min(now, uint64_t(std::max<int64_t>(0, int64_t(compiled.load()) + spare())));
         left = std::max(now, most / 4);
