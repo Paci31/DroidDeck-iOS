@@ -67,7 +67,15 @@ export async function run(thread, memory, helpersModule, platform) {
     let gone = [], turn = 0, sinceTurn = 0; // units dropped by install(), and what tells which others were in use lately
     let next = 1, enter, sequence = 0, inGuest = 0, inCollect = 0;
     const place = key => lookup + ((key ^ key >>> 16) & 0xffff) * 8 >>> 2;
-    const point = (pc, way) => { const key = Number(pc & 0xffffffffn), at = place(key); words[at] = key; words[at + 1] = way; };
+    // A worker under memory pressure may start a turn after only one
+    // install. Remember occupied pairs until clearing the whole table wins.
+    const touched = new Uint32Array(1024);
+    let used = 0;
+    const point = (pc, way) => {
+        const key = Number(pc & 0xffffffffn), at = place(key);
+        if (used < touched.length && !words[at + 1]) touched[used++] = at;
+        words[at] = key; words[at + 1] = way;
+    };
     // Messages pass through private memory: file handles take no shared views.
     const inbox = new Uint8Array(HALF), outbox = new Uint8Array(BODY + ROOM);
     const later = platform.later;
@@ -149,7 +157,15 @@ export async function run(thread, memory, helpersModule, platform) {
         giveBack();
     };
     // Without the lookup table each way in passes through run() once more, which notes the turn.
-    const newTurn = () => { turn++; sinceTurn = 0; bytes.fill(0, lookup, lookup + 0x80000); };
+    const newTurn = () => {
+        turn++; sinceTurn = 0;
+        if (used === touched.length) bytes.fill(0, lookup, lookup + 0x80000);
+        else for (let i = 0; i < used; i++) {
+            const at = touched[i];
+            words[at] = words[at + 1] = 0;
+        }
+        used = 0;
+    };
     const install = async () => { // how it went: Installed in sync.h
         gone.length = 0;
         const size = head[3], count = head[7];
