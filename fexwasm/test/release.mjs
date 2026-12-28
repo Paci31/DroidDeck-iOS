@@ -22,7 +22,8 @@ await run(0, memory, helpers, {
     read(view, at) {
         const [kind, unit, pressure] = steps[index];
         const words = new Uint32Array(view.buffer, view.byteOffset, view.length / 4);
-        if (!at) words.set([index + 1,kind,0,12,0,0,unit,1,+!!pressure]);
+        if (!at && view.length === 4) words[0] = index + 1;
+        else if (!at) words.set([index + 1,kind,0,12,0,0,unit,1,+!!pressure]);
         else if (kind === install) words.set([unit,0,pressure ? 0 : 1]);
         else words[0] = unit;
     },

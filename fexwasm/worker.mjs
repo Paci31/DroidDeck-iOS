@@ -72,6 +72,10 @@ export async function run(thread, memory, helpersModule, platform) {
     const inbox = new Uint8Array(HALF), outbox = new Uint8Array(BODY + ROOM);
     const later = platform.later;
     const head = new Uint32Array(inbox.buffer, 0, 16), first = inbox.subarray(0, 64);
+    // Link::send publishes the sequence last. Poll just that word, then
+    // read the header once. A Run only needs the state following it.
+    const ready = first.subarray(0, 4), registers = inbox.subarray(64, 64 + STATE);
+    const output = bytes.subarray(base, base + STATE);
     const answer = new Uint32Array(outbox.buffer, 0, 16);
 
     // Fixed replies share outbox storage. The channel consumes each view synchronously.
@@ -87,7 +91,7 @@ export async function run(thread, memory, helpersModule, platform) {
         // Link::finish only consumes state on the final guest reply.
         // A control acknowledgement without changes needs just the header.
         const headerOnly = !changes && (kind === Install || kind === Forget || kind === Part || kind === Query);
-        if (!headerOnly) outbox.set(bytes.subarray(base, base + STATE), 64);
+        if (!headerOnly) outbox.set(output, 64);
         if (changes) { outbox.set(bytes.subarray(box, box + changes), BODY); platform.write(outbox.subarray(0, BODY + changes), HALF); }
         else platform.write(headerOnly ? header : full, HALF);
         answer[0] = sequence;
@@ -95,7 +99,7 @@ export async function run(thread, memory, helpersModule, platform) {
     };
     const receive = () => {
         for (let spins = 0; ; spins++) {
-            platform.read(first, 0);
+            platform.read(ready, 0);
             if (head[0] === sequence + 1 >>> 0) break;
             platform.idle(spins);
         }
@@ -205,8 +209,8 @@ export async function run(thread, memory, helpersModule, platform) {
         if (kind === Install) { answer[7] = await install(); reply(Install, 0, 0, 0); continue; }
         if (kind === Forget) { forget(); reply(Forget, 0, 0, 0); continue; }
         if (kind !== Run) { reply(kind, 0, 0, 0); continue; }
-        platform.read(inbox.subarray(0, 64 + STATE), 0);
-        bytes.set(inbox.subarray(64, 64 + STATE), base);
+        platform.read(registers, 64);
+        bytes.set(registers, base);
         words[base + EXTRA + 20 >>> 2] = lookup;
         const at = head[6], guestRip = new BigUint64Array(memory.buffer, base + at, 1);
         later?.back();
