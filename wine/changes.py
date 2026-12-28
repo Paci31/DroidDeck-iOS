@@ -446,7 +446,7 @@ swap("wine/dlls/ntdll/heap.c", [
 # are, so there the old translation ran on for good: Mono in TIS-100 relinked the same calls 1.4 million times.
 swap("FEX/Source/Windows/WOW64/Module.cpp", [("  void MarkGuestExecutableRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) override {",
 """  bool IsHotSMCCodePage(uint64_t Address) override {
-    return InvalidationTracker->IsHotSMCPage(GuestWindow::ToHost(Address));
+    return InvalidationTracker->IsHotSMCPage(GuestWindow::ToHost(Address)) || InvalidationTracker->IsAliasedCode(GuestWindow::ToHost(Address));
   }
 
   void MarkGuestExecutableRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) override {""")])
@@ -2145,4 +2145,116 @@ swap("build/ntdll-unix/virtual_ios.c", [
         mprotect( map_addr, map_size, PROT_READ | PROT_WRITE );
         pread( fd, map_addr, size, offset );
     }"""),
+])
+
+# A view that a program maps to run code from: the emulator runs only what it was told is code, and is told of image views alone. Programs that never make
+# a page both writable and executable write through one view and run another (with MADEIRA_SHARED_SECTION_EXEC, Windows.m, both stay the same memory).
+swap("wine/dlls/ntdll/signal_arm64ec.c", [
+    ("""    if (!pNotifyMapViewOfSection) return;
+    if (!NtCurrentTeb()->Tib.ArbitraryUserPointer)
+    {
+""",
+     """    if (!pNotifyMapViewOfSection) return;
+    if (!NtCurrentTeb()->Tib.ArbitraryUserPointer)
+    {
+        if ((protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) && pNotifyMemoryProtect)
+            pNotifyMemoryProtect( addr, size, protect, TRUE, STATUS_SUCCESS );
+"""),
+])
+# The same for a 32-bit program. Its emulator is told before and after, and holds a lock in between.
+swap("wine/dlls/wow64/virtual.c", [
+    ("""    if (!NtCurrentTeb()->Tib.ArbitraryUserPointer) return;
+    if (NtQuerySection( handle, SectionImageInformation, &info, sizeof(info), NULL )) return;
+""",
+     """    if (!NtCurrentTeb()->Tib.ArbitraryUserPointer)
+    {
+        if ((protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) && pBTCpuNotifyMemoryProtect)
+        {
+            pBTCpuNotifyMemoryProtect( addr, size, protect, FALSE, 0 );
+            pBTCpuNotifyMemoryProtect( addr, size, protect, TRUE, STATUS_SUCCESS );
+        }
+        return;
+    }
+    if (NtQuerySection( handle, SectionImageInformation, &info, sizeof(info), NULL )) return;
+"""),
+])
+# A section's executable view stays shared in a 32-bit program as well: the host never runs that program's pages.
+swap("build/ntdll-unix/virtual_ios.c", [
+    ("""    if (!ios_shared_section_exec_enabled()) return 0;
+    if (!arm64ec_view || ios_alloc_ec_code || ios_wow_in_window( base )) return 0;
+""",
+     """    if (!ios_shared_section_exec_enabled()) return 0;
+    if (ios_wow_in_window( base ))
+        return (view = find_view( base, 0 )) && (view->protect & (SEC_COMMIT | SEC_RESERVE)) &&
+               !(view->protect & (SEC_FILE | SEC_IMAGE | VPROT_SYSTEM));
+    if (!arm64ec_view || ios_alloc_ec_code) return 0;
+"""),
+])
+# x86 lets a program rewrite code and run it with no flush, and a write through another view of a shared mapping reaches no trap here. So the blocks
+# compiled from an executable view of a mapping check their own code, as FEX does for pages that are written often.
+swap("FEX/Source/Windows/Common/InvalidationTracker.h", [
+    ("  bool IsHotSMCPage(uint64_t Address) const;\n",
+     "  bool IsHotSMCPage(uint64_t Address) const;\n  bool IsAliasedCode(uint64_t Address);\n"),
+    ("  FEXCore::IntervalList<uint64_t> XIntervals;\n",
+     "  FEXCore::IntervalList<uint64_t> XIntervals;\n  FEXCore::IntervalList<uint64_t> AliasedIntervals; // Protected by IntervalsLock\n"),
+])
+swap("FEX/Source/Windows/Common/InvalidationTracker.cpp", [
+    ("""  const auto AlignedSize = (Address - AlignedBase + Size + FEXCore::Utils::FEX_PAGE_SIZE - 1) & FEXCore::Utils::FEX_PAGE_MASK;
+
+  const bool NeedsInvalidate = [&]() {
+    std::unique_lock Lock(IntervalsLock);
+
+    FEXCore::IntervalList<uint64_t>::Interval ProtInterval {AlignedBase, AlignedBase + AlignedSize};
+""",
+     """  const auto AlignedSize = (Address - AlignedBase + Size + FEXCore::Utils::FEX_PAGE_SIZE - 1) & FEXCore::Utils::FEX_PAGE_MASK;
+
+  MEMORY_BASIC_INFORMATION View;
+  const bool Mapped = ProtHasExec(Prot) &&
+                      !NtQueryVirtualMemory(NtCurrentProcess(), reinterpret_cast<void*>(Address), MemoryBasicInformation, &View, sizeof(View), nullptr) &&
+                      View.Type == MEM_MAPPED;
+
+  const bool NeedsInvalidate = [&]() {
+    std::unique_lock Lock(IntervalsLock);
+
+    FEXCore::IntervalList<uint64_t>::Interval ProtInterval {AlignedBase, AlignedBase + AlignedSize};
+    if (Mapped) {
+      AliasedIntervals.Insert(ProtInterval);
+    }
+"""),
+    ("    XIntervals.Remove({AlignedBase, AlignedBase + AlignedSize});\n",
+     "    XIntervals.Remove({AlignedBase, AlignedBase + AlignedSize});\n    AliasedIntervals.Remove({AlignedBase, AlignedBase + AlignedSize});\n"),
+    ("    XIntervals.Remove({SectionBase, SectionBase + SectionSize});\n",
+     "    XIntervals.Remove({SectionBase, SectionBase + SectionSize});\n    AliasedIntervals.Remove({SectionBase, SectionBase + SectionSize});\n"),
+    ("bool InvalidationTracker::IsHotSMCPage(uint64_t Address) const {",
+     """bool InvalidationTracker::IsAliasedCode(uint64_t Address) {
+  if (IntervalsLock.HeldByThisThread()) {
+    return false;
+  }
+  std::shared_lock Lock(IntervalsLock);
+  return AliasedIntervals.Query(Address).Enclosed;
+}
+
+bool InvalidationTracker::IsHotSMCPage(uint64_t Address) const {"""),
+])
+swap("FEX/Source/Windows/ARM64EC/Module.cpp", [
+    ("    return InvalidationTracker->IsHotSMCPage(Address);\n",
+     "    return InvalidationTracker->IsHotSMCPage(Address) || InvalidationTracker->IsAliasedCode(Address);\n"),
+])
+# Proton leaves this out of x86's FlushInstructionCache, which needs none there. An ARM64EC build counts as x86_64 too, and there the emulator
+# must hear of the flush.
+swap("wine/dlls/kernelbase/memory.c", [
+    ("""#if defined(__i386__) || defined(__x86_64__)
+BOOL WINAPI DECLSPEC_HOTPATCH FlushInstructionCache(""",
+     """#if defined(__i386__) || (defined(__x86_64__) && !defined(__arm64ec__))
+BOOL WINAPI DECLSPEC_HOTPATCH FlushInstructionCache("""),
+    # Never built here before: its unwind notes did not match its two instructions.
+    ("""         "str x1, [sp, #16]\\n\\t"
+         ".seh_save_fplr_x 32\\n\\t"
+""",
+     """         ".seh_save_fplr_x 32\\n\\t"
+         "str x1, [sp, #16]\\n\\t"
+         ".seh_nop\\n\\t"
+"""),
+    # Only the assembly above names it.
+    ("static BOOL flush_instruction_cache(", "static BOOL __attribute__((used)) flush_instruction_cache("),
 ])

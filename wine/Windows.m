@@ -242,6 +242,7 @@ __attribute__((visibility("default"))) bool windows_start(const char *files, con
     const char *spoof = getenv("PROTON_SPOOF_STEAMINPUT_VIDPID");
     setenv("MADEIRA_HIDPAD", spoof && *spoof != '0' ? "x360" : "steam", 0);
     setenv("MADEIRA_X64_IMAGE_NOCOPY", "1", 0);  // FEX only reads x64 code, so it needs no place in the memory for code
+    setenv("MADEIRA_SHARED_SECTION_EXEC", "1", 0);  // a section's executable view stays the memory that its other views write to (Diablo II: Resurrected)
     setenv("MADEIRA_CA_BUNDLE", [folder stringByAppendingPathComponent:@"cacert.pem"].fileSystemRepresentation, 1);  // the certificates a game trusts
     setenv("MADEIRA_GL_BACKEND", "zink", 0);  // OpenGL as on a PC: Mesa's
     setenv("MADEIRA_VULKAN_LIBRARY", "madeira-static-moltenvk", 0);  // Vulkan.m

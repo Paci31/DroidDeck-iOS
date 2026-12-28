@@ -10,3 +10,5 @@ ls -l /ours/out/vktest.exe
 /opt/llvm-mingw/bin/x86_64-w64-mingw32-clang -O1 -Wall pipetest.c -o /ours/out/pipetest.exe
 /opt/llvm-mingw/bin/i686-w64-mingw32-clang -O1 -Wall pipetest.c -o /ours/out/pipetest32.exe
 /opt/llvm-mingw/bin/x86_64-w64-mingw32-clang -O1 -Wall -municode starter.c -o /ours/out/starter.exe
+/opt/llvm-mingw/bin/x86_64-w64-mingw32-clang -O1 -Wall dualmap.c -o /ours/out/dualmap.exe
+/opt/llvm-mingw/bin/i686-w64-mingw32-clang -O1 -Wall dualmap.c -o /ours/out/dualmap32.exe
