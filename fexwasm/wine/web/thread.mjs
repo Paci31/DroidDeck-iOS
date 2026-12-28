@@ -59,7 +59,10 @@ onmessage = async ({ data: { p, thread, memory, helpers, bells, flags } }) => {
                 if (!since) since = performance.now();
                 const asleep = performance.now() - since;
                 // The app rings when its last answer is more than 100 ms old. That takes milliseconds.
-                Atomics.wait(bells, bell, rung, asleep < 2 ? 0.05 : asleep < 10 ? 0.1 : asleep < 120 ? 0.5 : 50);
+                // A late wake for the previous reply can arrive during this wait.
+                // Refresh the snapshot, then check the channel again before sleeping.
+                if (Atomics.wait(bells, bell, rung, asleep < 2 ? 0.05 : asleep < 10 ? 0.1 : asleep < 120 ? 0.5 : 50) === "not-equal")
+                    rung = Atomics.load(bells, bell);
             },
         });
     } catch (e) {

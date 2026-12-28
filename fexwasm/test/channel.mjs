@@ -23,13 +23,34 @@ for (const fail of ["", "open", "truncate", "write", "flush", "map", "later", "r
             else this.responseText = fail === "later" ? "?" : "null";
         }
     }
+    const waits = [], bells = new Int32Array(new SharedArrayBuffer(3 * 64));
     const context = {
+        performance,
+        Atomics: {
+            load: Atomics.load,
+            wait(array, index, expected) {
+                waits.push(expected);
+                return Atomics.load(array, index) !== expected ? "not-equal" : "timed-out";
+            }
+        },
         XMLHttpRequest: Request, TextEncoder, navigator: { storage: { getDirectory: () => root } },
-        borrower() {}, run() { if (fail === "log") throw Error("worker"); step("run"); },
+        borrower() {}, run(thread, memory, helpers, platform) {
+            if (fail === "log") throw Error("worker");
+            step("run");
+            // A late wake must not make every subsequent wait return immediately.
+            platform.idle(0);
+            Atomics.add(bells, thread * 16, 1);
+            platform.idle(1000);
+            platform.idle(1001);
+            Atomics.add(bells, thread * 16, 1);
+            platform.idle(1002);
+            platform.idle(1003);
+        },
         postMessage(data) { assert.equal(data, "over"); ++over; }
     };
     runInNewContext(source.slice(source.indexOf("const ask")), context);
-    await context.onmessage({ data: { p: 1, thread: 2 } });
+    await context.onmessage({ data: { p: 1, thread: 2, bells } });
+    if (!fail) assert.deepEqual(waits, [0, 1, 1, 2]);
     const owned = fail === "open" ? 0 : 1;
     assert.deepEqual([closed, removed, over, reports], [owned, owned, 1, Number(!!fail)], fail);
 }
