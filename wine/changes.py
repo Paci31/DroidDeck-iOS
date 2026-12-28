@@ -2112,3 +2112,37 @@ swap("build/ntdll-unix/server_ios.c", [
     ("        ios_jit_reclaim_process( dead_peb );\n",
      "        ios_jit_reclaim_process( dead_peb );\n        { extern void ios_band_owner_exited( void *peb ); ios_band_owner_exited( dead_peb ); }\n"),
 ])
+
+# A failed read in the non-executable data fallback must not register an empty view.
+swap("build/ntdll-unix/virtual_ios.c", [
+    ("""    mprotect( map_addr, map_size, PROT_READ | PROT_WRITE );
+    pread( fd, map_addr, size, offset );""",
+     """    if (!for_image && !(vprot & VPROT_EXEC))
+    {
+        size_t done = 0;
+        if (offset < 0 || (size && size - 1 > INT64_MAX - (uint64_t)offset)) return STATUS_INVALID_PARAMETER;
+        if (mprotect( map_addr, map_size, PROT_READ | PROT_WRITE )) return STATUS_ACCESS_DENIED;
+        while (done < size)
+        {
+            size_t chunk = size - done;
+            ssize_t n;
+            if (chunk > 0x7ffff000) chunk = 0x7ffff000;
+            n = pread( fd, map_addr + done, chunk, offset + (off_t)done );
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) return STATUS_IN_PAGE_ERROR;
+            if (!n)
+            {
+                /* The caller rounds the section to guest pages. Only the last page may be partial. */
+                if (!done || size - done > page_mask) return STATUS_IN_PAGE_ERROR;
+                memset( map_addr + done, 0, size - done );
+                break;
+            }
+            done += n;
+        }
+    }
+    else
+    {
+        mprotect( map_addr, map_size, PROT_READ | PROT_WRITE );
+        pread( fd, map_addr, size, offset );
+    }"""),
+])
