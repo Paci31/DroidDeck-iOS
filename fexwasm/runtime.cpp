@@ -4,7 +4,6 @@
 
 namespace fexwasm {
 uint8_t *Native::twin(uint32_t slot) {
-    constexpr uint32_t kSlab = 64;
     while (slabs.size() * kSlab <= slot) slabs.emplace_back(new uint8_t[kSlab * size_t(kUnit)]);
     return slabs[slot / kSlab].get() + (slot % kSlab) * size_t(kUnit);
 }
@@ -31,15 +30,28 @@ uint8_t *Native::into(uint32_t unit) {
 uint32_t Native::fresh(uint8_t *out, uint32_t room, bool &more) {
     uint32_t length = 0;
     auto &all = *static_cast<Sync<Native> *>(this);
-    // At a crossing with no live comparisons, no twin can be referenced.
-    // Keep one slab for reuse after a burst and stop scanning empty slots.
-    if (all.freeCount != all.used) idleScans = 0;
-    else if (all.used) {
+    // Nothing holds a twin pointer across the sync lock. Only compact
+    // between complete scans, and bound the work to one slab.
+    const uint32_t live = all.used - all.freeCount;
+    if (!live && all.used) {
         all.used = all.freeCount = all.next = 0;
         idleScans = 0;
-    } else if (slabs.size() > 1 && ++idleScans == kQuiet) {
+    } else if (slabs.size() <= 1 || live > kSlab || lastTouched != all.work.touched ||
+               all.complete != all.scans - 1) {
+        idleScans = 0;
+    } else if (++idleScans == kQuiet) {
+        for (uint32_t src = live, dst = 0; src < all.used; ++src) {
+            if (all.slots[src].unit == kNoSlot) continue;
+            while (all.slots[dst].unit != kNoSlot) ++dst;
+            memcpy(twin(dst), twin(src), kUnit);
+            all.slots[dst] = all.slots[src];
+            all.slotOf[all.slots[dst].unit] = dst + 1;
+        }
+        all.used = live;
+        all.freeCount = all.next = idleScans = 0;
         slabs.resize(1);
     }
+    lastTouched = all.work.touched;
     while (!pending.empty()) {
         if (length + kMaxChunk > room) { more = true; break; }
         const uint32_t unit = pending.back();
