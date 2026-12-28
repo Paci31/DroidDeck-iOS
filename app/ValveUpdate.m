@@ -335,19 +335,31 @@ NSString *valve_use(NSString *steam) {
 
 // Our part of Wine, which runs Windows games: windows-pack.json says where it is and what its hash is. It is downloaded once for every new one. In the app itself
 // it made virus scanners on PCs, which know few of Wine's files, take the whole app away from those who install it from there.
-static NSString *windows_folder(void) { return [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"windows"]; }
+#import "WindowsFolder.h"
+static NSString *windows_folder(void) { return classic_windows(); }
 static NSDictionary *windows_pack(void) {
     NSData *d = [NSData dataWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"windows-pack" ofType:@"json"]];
     id pack = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
     return [pack isKindOfClass:NSDictionary.class] ? pack : nil;
 }
+// The version file can outlive Wine. Check the loader and the snapshot
+// it uses for session reset before accepting a cache or swapping it in.
+static bool wine_files(NSString *dir) {
+    struct stat st;
+    for (NSString *name in @[@"libwindows.dylib", @"windows.state"])
+        if (lstat([dir stringByAppendingPathComponent:name].fileSystemRepresentation, &st) ||
+            !S_ISREG(st.st_mode) || st.st_size <= 0) return false;
+    return true;
+}
 bool windows_here(void) {
     NSString *mark = [NSString stringWithContentsOfFile:[windows_folder() stringByAppendingPathComponent:@"version"] encoding:NSUTF8StringEncoding error:nil];
-    return [mark isEqual:windows_pack()[@"sha256"]] || [mark isEqual:@"dev"];  // dev.sh windows
+    return [mark isEqual:@"dev"] || ([mark isEqual:windows_pack()[@"sha256"]] && wine_files(windows_folder()));
 }
 bool windows_download(Tell tell) {
-    NSString *fresh = [windows_folder() stringByAppendingString:@".new"];
-    NSString *zip = [windows_folder() stringByAppendingPathExtension:@"zip"];
+    NSString *live = windows_folder();
+    if (![FM createDirectoryAtPath:live.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil]) return false;
+    NSString *fresh = [live stringByAppendingString:@".new"];
+    NSString *zip = [live stringByAppendingPathExtension:@"zip"];
     NSDictionary *pack = windows_pack();
     NSString *url = pack[@"url"], *hash = pack[@"sha256"];
     NSNumber *size = pack[@"size"];
@@ -359,12 +371,11 @@ bool windows_download(Tell tell) {
     if (d && !ok) probe_log("windows: Wine package size or hash mismatch");
     if (ok && [FM fileExistsAtPath:fresh]) ok = [FM removeItemAtPath:fresh error:nil];
     if (ok) ok = [FM createDirectoryAtPath:fresh withIntermediateDirectories:NO attributes:nil error:nil] &&
-        unpack(d, fresh, nil) && [hash writeToFile:[fresh stringByAppendingPathComponent:@"version"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        unpack(d, fresh, nil) && wine_files(fresh) && [hash writeToFile:[fresh stringByAppendingPathComponent:@"version"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
     if (ok) {
         // Sibling directories on one volume. Never unlink the working runtime before committing.
-        NSString *live = windows_folder();
         unsigned flag = [FM fileExistsAtPath:live] ? RENAME_SWAP : RENAME_EXCL;
-        ok = renamex_np(fresh.fileSystemRepresentation, live.fileSystemRepresentation, flag) == 0;
+        ok = [live isEqual:windows_folder()] && renamex_np(fresh.fileSystemRepresentation, live.fileSystemRepresentation, flag) == 0;
         if (ok) [[NSURL fileURLWithPath:live isDirectory:YES] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
     }
     [FM removeItemAtPath:fresh error:nil];

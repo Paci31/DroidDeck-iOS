@@ -24,15 +24,9 @@ extern void *shell_view(const char *path, size_t *size, bool *known);
 extern NSString *valve_for_windows(void);
 
 static void *lib;
-static NSString *windows_folder(void) {
-    return [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"windows"];
-}
-// prefix: folder with drive_c. program: a Windows path or the name of one of Wine's own programs.
-// Without the unlock (shell.m) only files that were prepared and signed run, see fexwasm/wine/signed.py.
 extern bool shell_signed(void);
-static bool prepared_windows(void) {
-    return [NSFileManager.defaultManager fileExistsAtPath:[windows_folder() stringByAppendingPathComponent:@"aarch64-windows/code.dylib"]];
-}
+#import "WindowsFolder.h"
+static NSString *windows_folder(void) { return shell_signed() ? personal_windows() : classic_windows(); }
 static bool load(void) {
     if (lib) return true;
     if (shell_signed() && !prepared_windows()) return false;
@@ -226,7 +220,7 @@ static void test_ended(int code) {
 }
 // Development only: Documents/windows.txt runs one program without Steam. Its lines are the program, its arguments, the folder to start in and variables.
 bool game_test(void) {
-    NSString *documents = windows_folder().stringByDeletingLastPathComponent;
+    NSString *documents = windows_documents();
     NSError *error = nil;
     NSString *text = [NSString stringWithContentsOfFile:[documents stringByAppendingPathComponent:@"windows.txt"] encoding:NSUTF8StringEncoding error:&error];
     if (!text && [error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError) return false;

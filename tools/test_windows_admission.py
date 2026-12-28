@@ -49,7 +49,7 @@ static void *lib;
 static void *resolve(void *h,const char *name) { return mode==5 ? NULL : (void *)prepare; }
 #define dlsym resolve
 static bool load(void){return mode!=4;}
-static NSString *windows_folder(void){return @"synthetic/windows";}
+static NSString *windows_documents(void){return @"synthetic";}
 static NSString *put_together(NSString *s){abort();}
 static void make_prefix(NSString *p,NSString *s,NSString *library){abort();}
 static void link_proton(NSString *p,NSString *s){abort();}
