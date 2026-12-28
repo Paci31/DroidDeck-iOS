@@ -100,7 +100,7 @@ static VkResult VKAPI_CALL allocate(VkDevice dev, const VkMemoryAllocateInfo *in
 static void VKAPI_CALL free_memory(VkDevice dev, VkDeviceMemory object, const VkAllocationCallbacks *a) { struct device *d = of(dev); note(d, A_Memory, object, false); d->FreeMemory(dev, object, a); }
 
 // The device and what is left of its objects. Returns how many there were.
-static int drop_device(struct device *d) {
+static int drop_device_with_allocator(struct device *d, const VkAllocationCallbacks *allocator) {
     VkDevice dev = d->device;
     long n = CFDictionaryGetCount(d->made);
     void **object = malloc((n + 1) * sizeof *object), **kind = malloc((n + 1) * sizeof *kind);
@@ -113,14 +113,15 @@ static int drop_device(struct device *d) {
         case A_Memory: d->FreeMemory(dev, object[i], NULL); break;
     }
     free(object); free(kind);
-    d->DestroyDevice(dev, NULL);
+    d->DestroyDevice(dev, allocator);
     os_unfair_lock_lock(&lock);
     CFRelease(d->made);
     d->made = NULL; d->device = NULL;
     os_unfair_lock_unlock(&lock);
     return (int)n;
 }
-static void VKAPI_CALL destroy_device(VkDevice d, const VkAllocationCallbacks *a) { if (d) drop_device(of(d)); }
+static int drop_device(struct device *d) { return drop_device_with_allocator(d, NULL); }
+static void VKAPI_CALL destroy_device(VkDevice d, const VkAllocationCallbacks *a) { if (d) drop_device_with_allocator(of(d), a); }
 
 static VkInstance an_instance(int driver) {
     for (int i = 0; i < SLOTS; i++) if (instances[i].instance && instances[i].driver == driver) return instances[i].instance;
@@ -134,7 +135,8 @@ static PFN_vkVoidFunction known(int driver, const char *name) {
 }
 static VkResult make_device(int driver, VkPhysicalDevice physical, const VkDeviceCreateInfo *info, const VkAllocationCallbacks *a, VkDevice *out) {
     uint32_t n = 0;
-    const char **names = malloc((info->enabledExtensionCount + 1) * sizeof *names);
+    const char **names = malloc(((size_t)info->enabledExtensionCount + 1) * sizeof *names);
+    if (!names) return VK_ERROR_OUT_OF_HOST_MEMORY;
     bool subset = driver != MOLTENVK;
     for (uint32_t i = 0; i < info->enabledExtensionCount; i++) {
         const char *name = info->ppEnabledExtensionNames[i];
@@ -155,7 +157,8 @@ static VkResult make_device(int driver, VkPhysicalDevice physical, const VkDevic
     os_unfair_lock_lock(&lock);
     struct device *d = NULL;
     for (int i = 0; i < SLOTS && !d; i++) if (!devices[i].device) d = &devices[i];
-    if (d) {
+    if (d) d->made = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+    if (d && d->made) {
 #define X(T) d->Create##T = (PFN_vkCreate##T)of_device(*out, "vkCreate" #T);
         SINGLE(X)
 #undef X
@@ -165,23 +168,34 @@ static VkResult make_device(int driver, VkPhysicalDevice physical, const VkDevic
 #define X(F) d->F = (PFN_vk##F)of_device(*out, "vk" #F);
         MORE(X)
 #undef X
-        d->made = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
         d->driver = driver; d->of_device = of_device;
         d->device = *out;
     }
+    bool tracked = d && d->made;
     os_unfair_lock_unlock(&lock);
-    if (d) return r;
+    if (tracked) return r;
     ((PFN_vkDestroyDevice)of_device(*out, "vkDestroyDevice"))(*out, a);
-    return VK_ERROR_TOO_MANY_OBJECTS;
+    *out = NULL;
+    return d ? VK_ERROR_OUT_OF_HOST_MEMORY : VK_ERROR_TOO_MANY_OBJECTS;
 }
 static VkResult make_instance(int driver, const VkInstanceCreateInfo *info, const VkAllocationCallbacks *a, VkInstance *out) {
     VkResult r = ((PFN_vkCreateInstance)drivers[driver].of_instance(NULL, "vkCreateInstance"))(info, a, out);
     if (r != VK_SUCCESS) return r;
     const char *engine = info->pApplicationInfo ? info->pApplicationInfo->pEngineName : NULL;
     os_unfair_lock_lock(&lock);
-    for (int i = 0; i < SLOTS; i++) if (!instances[i].instance) { instances[i].instance = *out; instances[i].driver = driver; instances[i].direct3d12 = engine && !strcmp(engine, "vkd3d"); break; }
+    for (int i = 0; i < SLOTS; i++) if (!instances[i].instance) {
+        instances[i].instance = *out;
+        instances[i].driver = driver;
+        instances[i].direct3d12 = engine && !strcmp(engine, "vkd3d");
+        os_unfair_lock_unlock(&lock);
+        return r;
+    }
     os_unfair_lock_unlock(&lock);
-    return r;
+    // As for devices, never hand back an instance we cannot dispatch or reclaim.
+    PFN_vkDestroyInstance destroy = (PFN_vkDestroyInstance)drivers[driver].of_instance(*out, "vkDestroyInstance");
+    destroy(*out, a);
+    *out = NULL;
+    return VK_ERROR_INITIALIZATION_FAILED;
 }
 #define PER_DRIVER(D) \
     static VkResult VKAPI_CALL create_device_##D(VkPhysicalDevice p, const VkDeviceCreateInfo *info, const VkAllocationCallbacks *a, VkDevice *out) { return make_device(D, p, info, a, out); } \
@@ -204,6 +218,12 @@ static VkResult VKAPI_CALL create_surface(VkInstance instance, const VkMetalSurf
     if (r != VK_SUCCESS) return r;
     os_unfair_lock_lock(&lock);
     if (!surfaces) surfaces = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+    if (!surfaces) {
+        os_unfair_lock_unlock(&lock);
+        ((PFN_vkDestroySurfaceKHR)theirs(instance, "vkDestroySurfaceKHR"))(instance, *out, a);
+        *out = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_HOST_MEMORY;
+    }
     CFDictionarySetValue(surfaces, *out, instance);
     os_unfair_lock_unlock(&lock);
     return r;
