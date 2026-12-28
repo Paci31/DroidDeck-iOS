@@ -14,17 +14,20 @@ int main(int argc, char **argv) {
     };
     HMODULE cpp = LoadLibraryA("msvcp140.dll"), c = LoadLibraryA("msvcrt.dll");
     if (!cpp || !c) { printf("crttest: a library is missing\n"); return 1; }
+    int failed = 0;
     for (int i = 0; i < 5; i++) {
         void **stream = (void **)(void *)GetProcAddress(cpp, names[i]);  // begins with its table of virtual bases
-        printf("crttest: %.8s %s\n", names[i] + 1, stream && *stream ? "ok" : "FAILED");
+        int ok = stream && *stream;
+        if (!ok) failed = 1;
+        printf("crttest: %.8s %s\n", names[i] + 1, ok ? "ok" : "FAILED");
     }
     int (*args)(int *, char ***, char ***, int, void *) = (void *)GetProcAddress(c, "__getmainargs");
     int count = 0, mode = 0, *exported = (void *)GetProcAddress(c, "__argc");
     char **list = NULL, **variables = NULL;
-    if (args) args(&count, &list, &variables, 0, &mode);
-    printf("crttest: msvcrt __argc %s (%d, %d)\n", exported && *exported == count && count == argc ? "ok" : "FAILED",
+    int ok = args && args(&count, &list, &variables, 0, &mode) == 0 && exported && *exported == count && count == argc;
+    printf("crttest: msvcrt __argc %s (%d, %d)\n", ok ? "ok" : "FAILED",
            exported ? *exported : -1, count);
     printf("crttest: done\n");
     fflush(stdout);
-    return 0;
+    return failed || !ok;
 }
