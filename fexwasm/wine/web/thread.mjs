@@ -42,8 +42,13 @@ onmessage = async ({ data: { p, thread, memory, helpers, bells, flags } }) => {
             collect: async count => {
                 const from = performance.now(), some = new WeakRef({});
                 let tries = 0;
+                // A newly created WeakRef target is kept alive for this job.
+                // Give WebKit a new turn before applying pressure, and again
+                // after each deref that found the target still alive.
                 do {
-                    try { for (let i = 0; i < 8; i++) new ArrayBuffer(64 << 20); } catch {} // other threads do the same
+                    await new Promise(done => setTimeout(done, 0));
+                    const buffers = tries ? 8 : 2;
+                    try { for (let i = 0; i < buffers; i++) new ArrayBuffer(64 << 20); } catch {} // other threads do the same
                     await new Promise(done => setTimeout(done, 5));
                 } while (some.deref() && ++tries < 20);
                 const between = performance.now();
