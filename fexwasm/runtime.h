@@ -52,6 +52,7 @@ struct Native {
     uint32_t stream;
     std::vector<uint32_t> pending;
     bool beyond; // there is memory above kGuestUnits, which the web cannot have
+    uint32_t idleScans = 0;
     std::vector<std::unique_ptr<uint8_t[]>> slabs;
 
     void lock() { hooks.lock(true); }

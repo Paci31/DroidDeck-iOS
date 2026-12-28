@@ -31,6 +31,15 @@ uint8_t *Native::into(uint32_t unit) {
 uint32_t Native::fresh(uint8_t *out, uint32_t room, bool &more) {
     uint32_t length = 0;
     auto &all = *static_cast<Sync<Native> *>(this);
+    // At a crossing with no live comparisons, no twin can be referenced.
+    // Keep one slab for reuse after a burst and stop scanning empty slots.
+    if (all.freeCount != all.used) idleScans = 0;
+    else if (all.used) {
+        all.used = all.freeCount = all.next = 0;
+        idleScans = 0;
+    } else if (slabs.size() > 1 && ++idleScans == kQuiet) {
+        slabs.resize(1);
+    }
     while (!pending.empty()) {
         if (length + kMaxChunk > room) { more = true; break; }
         const uint32_t unit = pending.back();
