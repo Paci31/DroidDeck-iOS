@@ -6,10 +6,15 @@ onmessage = async ({ data: { p, thread, memory, helpers, bells, flags } }) => {
     const shared = borrower(flags, data => postMessage(data));
     onmessage = ({ data }) => shared.message(data);
     const say = s => ask(`/log?p=${p}&s=${encodeURIComponent(`thread ${thread}: ${s}`)}`);
+    const name = `${p}-${thread}-${Date.now()}`, size = 8 << 20;
+    const report = e => {
+        try { say(e.stack ? `${e} ${e.stack}` : String(e)); }
+        catch { /* the page may already be gone */ }
+    };
+    let root, file;
     try {
-        const name = `${p}-${thread}-${Date.now()}`, size = 8 << 20;
-        const root = await navigator.storage.getDirectory();
-        const file = await (await root.getFileHandle(name, { create: true })).createSyncAccessHandle();
+        root = await navigator.storage.getDirectory();
+        file = await (await root.getFileHandle(name, { create: true })).createSyncAccessHandle();
         file.truncate(size + 4096);
         file.write(new TextEncoder().encode(name), { at: size });
         file.flush();
@@ -57,10 +62,14 @@ onmessage = async ({ data: { p, thread, memory, helpers, bells, flags } }) => {
                 Atomics.wait(bells, bell, rung, asleep < 2 ? 0.05 : asleep < 10 ? 0.1 : asleep < 120 ? 0.5 : 50);
             },
         });
-        file.close();
-        await root.removeEntry(name);
     } catch (e) {
-        say(e.stack ? `${e} ${e.stack}` : String(e));
+        report(e);
+    } finally {
+        // Only remove a channel whose exclusive handle we acquired.
+        if (file) {
+            try { file.close(); } catch (e) { report(e); }
+            try { await root.removeEntry(name); } catch (e) { report(e); }
+        }
+        postMessage("over");
     }
-    postMessage("over");
 };
