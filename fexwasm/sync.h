@@ -97,7 +97,10 @@ template <class Side> struct Sync : Side {
         const uint32_t over = this->finished(); // before the comparisons: one of a closing unit is then the last
         const uint32_t after = issued;
         uint32_t length = this->fresh(out, room, more);
-        for (uint32_t n = 0; n < used; n++) {
+        // A high-water mark with only free slots needs no comparison
+        // and must not request another batch just because room is short.
+        const uint32_t limit = used == freeCount ? 0 : used;
+        for (uint32_t n = 0; n < limit; n++) {
             if (length + kMaxChunk > room) { more = true; break; }
             uint32_t s = next;
             next = next + 1 >= used ? 0 : next + 1;
