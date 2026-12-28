@@ -598,7 +598,7 @@ extern unsigned long long winios_surface_present_count(void);
 __attribute__((visibility("default"))) uint64_t windows_pictures(void) { return madeira_frame_count() + winios_surface_present_count(); }
 bool session_begin(NSString *folder) {
     if (!started) {
-        pthread_key_create(&living, leaving);
+        if (pthread_key_create(&living, leaving)) return false;
         save_variables([folder stringByAppendingPathComponent:@"windows.state"]);
         started = true;
         size_t (*place)(uint64_t *) = dlsym(RTLD_DEFAULT, "fixed_place"), size = place ? place(&fixed) : 0;
@@ -610,10 +610,16 @@ bool session_begin(NSString *folder) {
     over = false; helpers = 0;
     memset(loops, 0, sizeof loops);
     files_before = open_files();
-    for (int i = 0; i < 3; i++) standard[i] = REAL(dup)(i);
     heap = malloc_create_zone(0, 0);
+    if (!heap) return false;
+    for (int i = 0; i < 3; i++) standard[i] = REAL(dup)(i);
     malloc_set_zone_name(heap, "Windows");
     return true;
+}
+// Before any Wine worker starts, only the backups and zone belong to us.
+void session_abort_start(void) {
+    for (int i = 0; i < 3; i++) if (standard[i] >= 0) REAL(close)(standard[i]);
+    drop_heap();
 }
 extern void thread_where(const char *what, unsigned id, mach_port_t port);  // Killed.m
 static void name_threads(const char *what) {
