@@ -680,8 +680,9 @@ void session_end(void (*signals)(void)) {
     put_back_standard();
     if (left) { unclean = true; name_threads("did not end"); return; }
     ios_pool_end_session();
-    void (*pages)(void) = dlsym(RTLD_SELF, "fexwasm_stop");  // fexwasm/wine/host.mm
-    if (pages) pages();
+    bool (*pages)(void) = dlsym(RTLD_SELF, "fexwasm_stop");  // fexwasm/wine/host.mm
+    // A timed-out main queue block can still close channels and unmap memory.
+    if (pages && !pages()) { unclean = true; return; }
     int metal = vulkan_end() + release_objects(), files = close_files();
     if (unclean) { note("windows: incomplete address tracking"); return; }
     uint64_t freed = free_places();
