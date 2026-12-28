@@ -50,6 +50,22 @@ static struct device *of(VkDevice d) {
     for (int i = 0; i < SLOTS; i++) if (devices[i].device == d) return &devices[i];
     abort();
 }
+static inline void release_object(struct device *d, long kind, void *object) {
+    switch (kind) {
+#define X(T) case A_##T: d->Destroy##T(d->device, object, NULL); break;
+        ALL(X)
+#undef X
+        case A_Swapchain: d->DestroySwapchainKHR(d->device, object, NULL); break;
+        case A_Memory: d->FreeMemory(d->device, object, NULL); break;
+    }
+}
+
+struct sweep { struct device *d; long kind; };
+static void release_one(const void *key, const void *value, void *context) {
+    struct sweep *pass = context;
+    if ((long)value == pass->kind) release_object(pass->d, pass->kind, (void *)key);
+}
+
 static void note(struct device *d, long kind, void *object, bool made) {
     if (!object) return;
     os_unfair_lock_lock(&lock);
@@ -117,13 +133,14 @@ static int drop_device_with_allocator(struct device *d, const VkAllocationCallba
     VkDevice dev = d->device;
     long n = CFDictionaryGetCount(d->made);
     void **object = malloc((n + 1) * sizeof *object), **kind = malloc((n + 1) * sizeof *kind);
-    CFDictionaryGetKeysAndValues(d->made, (const void **)object, (const void **)kind);
-    for (long k = 0; k < KINDS; k++) for (long i = 0; i < n; i++) if ((long)kind[i] == k) switch (k) {
-#define X(T) case A_##T: d->Destroy##T(dev, object[i], NULL); break;
-        ALL(X)
-#undef X
-        case A_Swapchain: d->DestroySwapchainKHR(dev, object[i], NULL); break;
-        case A_Memory: d->FreeMemory(dev, object[i], NULL); break;
+    if (object && kind) {
+        CFDictionaryGetKeysAndValues(d->made, (const void **)object, (const void **)kind);
+        for (long k = 0; k < KINDS; k++)
+            for (long i = 0; i < n; i++) if ((long)kind[i] == k) release_object(d, k, object[i]);
+    } else {
+        // Low memory at shutdown. Walk the stable table in the same destruction order.
+        for (struct sweep pass = {d, 0}; pass.kind < KINDS; pass.kind++)
+            CFDictionaryApplyFunction(d->made, release_one, &pass);
     }
     free(object); free(kind);
     d->DestroyDevice(dev, allocator);
@@ -248,6 +265,12 @@ static void VKAPI_CALL destroy_surface(VkInstance instance, VkSurfaceKHR surface
     ((PFN_vkDestroySurfaceKHR)theirs(instance, "vkDestroySurfaceKHR"))(instance, surface, a);
 }
 
+static void release_surface(const void *key, const void *value, void *context) {
+    VkInstance instance = (VkInstance)value;
+    PFN_vkDestroySurfaceKHR destroy = (PFN_vkDestroySurfaceKHR)theirs(instance, "vkDestroySurfaceKHR");
+    destroy(instance, (VkSurfaceKHR)key, NULL);
+}
+
 // Proton's Direct3D 12 (vkd3d-proton) starts only where the driver has transform feedback, and places a texture's view of a buffer at any texel. Metal has
 // neither. Few games need the first (stream output), and the second only matters for views that do not begin at a multiple of 16 bytes. So it is told that they are there.
 static VkResult VKAPI_CALL extensions(VkPhysicalDevice physical, const char *layer, uint32_t *count, VkExtensionProperties *out) {
@@ -367,10 +390,9 @@ int vulkan_end(void) {
     }
     if (surfaces) {
         long count = CFDictionaryGetCount(surfaces);
-        void **surface = malloc((count + 1) * sizeof *surface), **instance = malloc((count + 1) * sizeof *instance);
-        CFDictionaryGetKeysAndValues(surfaces, (const void **)surface, (const void **)instance);
-        for (long i = 0; i < count; i++) destroy_surface((VkInstance)instance[i], (VkSurfaceKHR)surface[i], NULL);
-        free(surface); free(instance); CFRelease(surfaces); surfaces = NULL;
+        CFDictionaryApplyFunction(surfaces, release_surface, NULL);
+        CFRelease(surfaces);
+        surfaces = NULL;
         n += count;
     }
     for (int i = 0; i < SLOTS; i++) destroy_instance(instances[i].instance, NULL);
