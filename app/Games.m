@@ -154,10 +154,23 @@ static bool make_prefix(NSString *proton, NSString *prefix, NSString *library) {
     for (NSArray *m in moved) {
         NSString *old = [user stringByAppendingPathComponent:m[0]], *to = [user stringByAppendingPathComponent:m[1]];
         NSString *kind = [fm attributesOfItemAtPath:old error:nil].fileType;
-        if ([kind isEqual:NSFileTypeSymbolicLink]) continue;
-        [fm createDirectoryAtPath:to withIntermediateDirectories:YES attributes:nil error:nil];
-        for (NSString *n in kind ? [fm contentsOfDirectoryAtPath:old error:nil] : nil) [fm copyItemAtPath:[old stringByAppendingPathComponent:n] toPath:[to stringByAppendingPathComponent:n] error:nil];
-        if (kind) [fm moveItemAtPath:old toPath:[old stringByAppendingString:@" BACKUP"] error:nil];
+        if (kind && ![kind isEqual:NSFileTypeDirectory]) continue;
+        if (![fm createDirectoryAtPath:to withIntermediateDirectories:YES attributes:nil error:nil]) continue;
+        if (kind) {
+            NSArray *entries = [fm contentsOfDirectoryAtPath:old error:nil];
+            if (!entries) continue;
+            // Keep the old path live if migration cannot finish. Never replace a game's own saves.
+            BOOL complete = YES;
+            for (NSString *n in entries) {
+                NSString *dest = [to stringByAppendingPathComponent:n];
+                if ([fm attributesOfItemAtPath:dest error:nil]) continue;
+                if (![fm copyItemAtPath:[old stringByAppendingPathComponent:n] toPath:dest error:nil]) {
+                    complete = NO;
+                    break;
+                }
+            }
+            if (!complete || ![fm moveItemAtPath:old toPath:[old stringByAppendingString:@" BACKUP"] error:nil]) continue;
+        }
         [fm createDirectoryAtPath:old.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
         [fm createSymbolicLinkAtPath:old withDestinationPath:m[2] error:nil];
     }
