@@ -1,0 +1,39 @@
+// node fexwasm/test/messages.mjs
+import assert from "node:assert/strict";
+import { run } from "../worker.mjs";
+
+// Empty Wasm helpers, no memory changes. Exercise the actual worker loop
+// with a channel that records the bytes visible before each sequence write.
+const helpers = new WebAssembly.Module(Uint8Array.of(
+    0,97,115,109,1,0,0,0, 1,4,1,96,0,0, 3,2,1,0, 6,6,1,127,1,65,0,11,
+    7,51,5, 15,...Buffer.from("__stack_pointer"),3,0, 5,...Buffer.from("apply"),0,0,
+    5,...Buffer.from("begin"),0,0, 3,...Buffer.from("end"),0,0, 7,...Buffer.from("collect"),0,0,
+    10,4,1,2,0,11));
+const memory = new WebAssembly.Memory({ initial: 65536, maximum: 65536, shared: true });
+const kinds = [17, 21, 18, 20, 16, 19]; // Install miss, Forget, Part, Query, Run, Quit
+const request = new Uint32Array(16), replies = [];
+let index = 0;
+await run(0, memory, helpers, {
+    shared: { drop() {} },
+    read(view, at) {
+        if (!view.length) return;
+        assert.equal(at, 0);
+        request[0] = index + 1;
+        request[1] = kinds[index];
+        view.set(new Uint8Array(request.buffer));
+        if (view.length > 64) view.fill(42, 64, 80);
+    },
+    write(view, at) {
+        assert.equal(at, 4 << 20);
+        const [seq, kind] = new Uint32Array(view.buffer, 0, 2);
+        if (view.length === 4) {
+            assert.equal(replies.length, ++index);
+            assert.equal(seq, index);
+        } else {
+            assert.equal(seq, index);
+            replies.push([kind, view.length]);
+            if (kind === 0) assert.equal(view[64], 42);
+        }
+    }
+});
+assert.deepEqual(replies, [[17,64], [21,64], [18,64], [20,64], [0,3232]]);
