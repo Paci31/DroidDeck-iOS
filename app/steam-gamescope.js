@@ -190,3 +190,54 @@
     for (const f of moved) f(1, 1, to);  // 1: all of the device's outputs
   };
 })();
+
+// Internet: SteamOS shows the network the machine is on. Valve's Mac client lists every interface there is, which on an iPhone are Apple's internal
+// ones, and says Wi-Fi is off. When the phone is on Wi-Fi it is that alone here; iOS does not tell an app the network's name.
+(() => {
+  const network = window.SteamClient?.System?.Network, { put, fields } = window.steamPlay?.wire || {};
+  if (!network?.RegisterForDeviceChanges || !put) return;
+  const read = new TextDecoder();
+  // Every field of a message as it stands, with its number; a message's repeated fields are all kept
+  const each = (b) => {
+    const out = [];
+    let i = 0;
+    const next = () => { let v = 0, by = 1, c; do { c = b[i++]; v += (c & 127) * by; by *= 128; } while (c >= 128); return v; };
+    while (i < b.length) {
+      const from = i, key = next(), kind = key % 8;
+      if (kind === 0) next(); else if (kind === 2) { const n = next(); i += n; } else i += kind === 1 ? 8 : 4;
+      out.push({ number: Math.floor(key / 8), all: b.subarray(from, i) });
+    }
+    return out;
+  };
+  const wifi = (data, on = 1) => {
+    const top = each(new Uint8Array(data));
+    for (const { number, all } of top) {
+      if (number !== 1) continue;
+      let at = 1;
+      while (all[at++] >= 128);
+      const device = all.subarray(at), said = fields(device);
+      // en0 is the phone's Wi-Fi; 5 is connected
+      if (Number(said[3]) !== 5 || read.decode(said[6]) !== "en0") continue;
+      const found = put(1, 1, []);
+      put(2, 4, found);
+      put(3, "Wi-Fi", found);
+      put(4, 1, found);
+      const kept = [...each(device)].filter((f) => f.number !== 2 && f.number !== 9 && f.number !== 10).flatMap((f) => [...f.all]);
+      put(2, 2, kept);  // wireless
+      put(10, put(1, found, []), kept);
+      return new Uint8Array(put(3, 0, put(2, on, put(1, kept, []))));
+    }
+    return data;
+  };
+  const register = network.RegisterForDeviceChanges.bind(network);
+  const heard = new Set();
+  let last;
+  network.RegisterForDeviceChanges = (f) => { heard.add(f); return register((data) => { last = data; f(wifi(data)); }); };
+  // An app cannot turn Wi-Fi off: the switch goes off and springs back, which it does only on seeing the value change
+  network.SetWifiEnabled = (on) => {
+    if (on || !last) return;
+    const say = (now) => { for (const f of heard) f(wifi(last, now)); };
+    say(0);
+    setTimeout(() => say(1), 600);
+  };
+})();
