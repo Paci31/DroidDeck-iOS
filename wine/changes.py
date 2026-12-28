@@ -2258,3 +2258,21 @@ BOOL WINAPI DECLSPEC_HOTPATCH FlushInstructionCache("""),
     # Only the assembly above names it.
     ("static BOOL flush_instruction_cache(", "static BOOL __attribute__((used)) flush_instruction_cache("),
 ])
+# DXMT opens an encoder in one call and ends it in a later one. A program that is quit can lose its thread in between, and Metal stops the whole app
+# when such an encoder is destroyed (Session.m).
+swap(METAL, [
+    ("static NTSTATUS\n_MTLCommandBuffer_blitCommandEncoder(", """extern void metal_encoding(void *encoder, void (*end)(void *));  // Session.m
+static void end_encoding(void *encoder) { [(id<MTLCommandEncoder>)encoder endEncoding]; }
+static void encoding(obj_handle_t encoder) { metal_encoding((void *)encoder, end_encoding); }
+
+static NTSTATUS
+_MTLCommandBuffer_blitCommandEncoder("""),
+    ("  params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle blitCommandEncoder];\n",
+     "  params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle blitCommandEncoder];\n  encoding(params->ret);\n"),
+    ("      computeCommandEncoderWithDispatchType:params->arg ? MTLDispatchTypeConcurrent : MTLDispatchTypeSerial];\n",
+     "      computeCommandEncoderWithDispatchType:params->arg ? MTLDispatchTypeConcurrent : MTLDispatchTypeSerial];\n  encoding(params->ret);\n"),
+    ("  params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle renderCommandEncoderWithDescriptor:descriptor];\n",
+     "  params->ret = (obj_handle_t)[(id<MTLCommandBuffer>)params->handle renderCommandEncoderWithDescriptor:descriptor];\n  encoding(params->ret);\n"),
+    ("  [(id<MTLCommandEncoder>)params->handle endEncoding];\n",
+     "  [(id<MTLCommandEncoder>)params->handle endEncoding];\n  encoding(0);\n"),
+])

@@ -422,7 +422,12 @@ static void *begin(void *given) {
 }
 // A fault that Wine takes out of a call of the system's, such as pthread_once, leaves that call's record of what to do when the thread ends, in a stack
 // that has other things in it by then. Nothing here has such records of its own.
+// What the thread is encoding for Metal, which has to be ended before the thread's autorelease pool destroys it (changes.py).
+static __thread void *encoder;
+static __thread void (*end_encoder)(void *);
+void metal_encoding(void *open, void (*end)(void *)) { encoder = open; end_encoder = end; }
 void pthread_exit(void *result) {
+    if (encoder) { end_encoder(encoder); encoder = NULL; note("windows: a thread ended while it was encoding"); }
     pthread_self()->__cleanup_stack = NULL;
     REAL(pthread_exit)(result);
     __builtin_unreachable();
