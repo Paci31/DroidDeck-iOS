@@ -50,6 +50,7 @@ static Window **last_window;
 typedef struct Page {
     cef_render_handler_t render;  // must be first
     _Atomic(cef_client_t *) client;
+    _Atomic bool missedSoftwarePaint, missedPopupPaint;
     cef_browser_host_t *host;
     Window *window;
     CFTypeRef view;
@@ -138,33 +139,92 @@ static void first_picture(Page *p) {
     drawn = true;
     valve_works();
 }
+// CEF owns the buffer only for this callback. Keep one unpublished copy
+// per layer. A later paint can patch that copy until the main queue takes
+// ownership. A published image is never written to again.
+@interface SoftwarePaint : NSObject
+@property(nonatomic) int width, height;
+@property(nonatomic, strong) NSMutableData *pixels;
+@end
+@implementation SoftwarePaint
+@end
+
+static void update_pixels(SoftwarePaint *frame, const void *pixels, size_t n, const cef_rect_t *dirty) {
+    size_t stride = (size_t)frame.width * 4;
+    uint8_t *to = frame.pixels.mutableBytes;
+    if (dirty && n && n <= 32) {
+        size_t area = 0;
+        for (size_t i = 0; i < n; i++) {
+            cef_rect_t r = dirty[i];
+            if (r.x < 0 || r.y < 0 || r.width <= 0 || r.height <= 0 ||
+                r.width > frame.width - r.x || r.height > frame.height - r.y) goto full;
+            area += (size_t)r.width * r.height;
+            if (area >= (size_t)frame.width * frame.height / 2) goto full;
+        }
+        for (size_t i = 0; i < n; i++) {
+            cef_rect_t r = dirty[i];
+            size_t offset = (size_t)r.y * stride + (size_t)r.x * 4;
+            for (int y = 0; y < r.height; y++, offset += stride)
+                memcpy(to + offset, (const uint8_t *)pixels + offset, (size_t)r.width * 4);
+        }
+        return;
+    }
+full:
+    memcpy(to, pixels, frame.pixels.length);
+}
+
 static void CEF_CALLBACK on_paint(cef_render_handler_t *h, cef_browser_t *b, cef_paint_element_type_t type, size_t n, const cef_rect_t *dirty,
                                   const void *pixels, int w, int height) {
     Page *p = (Page *)h;
     if (!p->pictures++) probe_log("page %d: first software paint callback, %dx%d, window %u", b->get_identifier(b), w, height, p->window ? p->window->id : 0);
-    if (!pixels || w <= 0 || height <= 0 || w > INT_MAX / 4) { RELEASE(b); return; }
-    CFDataRef data = CFDataCreate(NULL, pixels, (CFIndex)w * height * 4);
-    if (!data) { RELEASE(b); return; }
-    CGDataProviderRef from = CGDataProviderCreateWithCFData(data);
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    if (!from || !space) {
-        if (from) CFRelease(from);
-        if (space) CFRelease(space);
-        CFRelease(data); RELEASE(b); return;
+    RELEASE(b);
+    CALayer *target = (__bridge CALayer *)(type == PET_POPUP ? p->popup : p->layer);
+    if (!p->client || !target) return;
+    if (!pixels || w <= 0 || height <= 0 || w > INT_MAX / 4) {
+        if (type == PET_VIEW) p->missedSoftwarePaint = true;
+        else p->missedPopupPaint = true;
+        return;
     }
-    CGImageRef image = CGImageCreate(w, height, 8, 32, w * 4, space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst, from,
-                                     NULL, false, kCGRenderingIntentDefault);
-    CFRelease(space); CFRelease(from); CFRelease(data);
-    if (!image) { RELEASE(b); return; }
+    static char key;
+    @synchronized(target) {
+        SoftwarePaint *pending = objc_getAssociatedObject(target, &key);
+        bool refresh = atomic_exchange(type == PET_VIEW ? &p->missedSoftwarePaint : &p->missedPopupPaint, false);
+        // A failed resize can leave a queued frame without storage. Retry with a complete frame.
+        if (pending.pixels && pending.width == w && pending.height == height) {
+            if (refresh) n = 0;
+            update_pixels(pending, pixels, n, dirty);
+            return;
+        }
+        BOOL queued = pending != nil;
+        if (!pending) pending = [SoftwarePaint new];
+        if (!pending) return;
+        pending.width = w; pending.height = height;
+        pending.pixels = [NSMutableData dataWithBytes:pixels length:(size_t)w * height * 4];
+        objc_setAssociatedObject(target, &key, pending, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (queued) return;
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
+        SoftwarePaint *frame;
+        @synchronized(target) {
+            frame = objc_getAssociatedObject(target, &key);
+            objc_setAssociatedObject(target, &key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (!p->client || !frame.pixels) return;
+        if (type == PET_VIEW ? p->missedSoftwarePaint : p->missedPopupPaint) return;
+        CGDataProviderRef from = CGDataProviderCreateWithCFData((__bridge CFDataRef)frame.pixels);
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGImageRef image = from && space ? CGImageCreate(frame.width, frame.height, 8, 32, frame.width * 4, space,
+            kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst, from, NULL, false, kCGRenderingIntentDefault) : NULL;
+        if (space) CGColorSpaceRelease(space);
+        if (from) CGDataProviderRelease(from);
+        if (!image) return;
         [CATransaction begin]; [CATransaction setDisableActions:YES];
-        if (!drawn && type == PET_VIEW && p->window)
+        if (!drawn && target == (__bridge CALayer *)p->layer && p->window)
             [CATransaction setCompletionBlock:^{ first_picture(p); }];
-        ((__bridge CALayer *)(type == PET_POPUP ? p->popup : p->layer)).contents = (__bridge id)image;
+        target.contents = (__bridge id)image;
         [CATransaction commit];
         CGImageRelease(image);
     });
-    RELEASE(b);
 }
 // When Steam's last pictures were shown, for the meter. Its pages paint one after the other for one picture.
 static double shown[256];
