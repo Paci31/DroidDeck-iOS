@@ -697,6 +697,7 @@ static void start_helper(char *const argv[]) {
 
 // Fingers. Steam scrolls by them, and opens its keyboard for a field that is touched, not for one that is clicked.
 @implementation CefScreen {
+    CGPoint wheelTranslation;
     struct { __unsafe_unretained UITouch *touch; cef_browser_host_t *host; CGPoint from; } finger[10];
 }
 - (Page *)pageAt:(CGPoint)at {
@@ -705,6 +706,31 @@ static void start_helper(char *const argv[]) {
         for (int i = 0; i < 128; i++) if (pages[i] && pages[i]->layer == (__bridge CFTypeRef)l && pages[i]->host) return pages[i];
     }
     return NULL;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(scroll:)];
+        pan.allowedTouchTypes = @[];  // leave fingers and clicks to touchesBegan:
+        pan.allowedScrollTypesMask = UIScrollTypeMaskContinuous;
+        [self addGestureRecognizer:pan];
+    }
+    return self;
+}
+- (void)scroll:(UIPanGestureRecognizer *)pan {
+    if (pan.state == UIGestureRecognizerStateBegan) wheelTranslation = CGPointZero;
+    else if (pan.state != UIGestureRecognizerStateChanged && pan.state != UIGestureRecognizerStateEnded) return;
+    // Round the cumulative movement so small trackpad deltas add up.
+    CGPoint t = [pan translationInView:self];
+    CGPoint total = CGPointMake(round(t.x), round(t.y));
+    int dx = total.x - wheelTranslation.x, dy = total.y - wheelTranslation.y;
+    wheelTranslation = total;
+    if (!dx && !dy) return;
+    CGPoint at = [pan locationInView:self];
+    Page *p = [self pageAt:at];
+    if (!p || !p->host->send_mouse_wheel_event) return;
+    cef_rect_t in = rect_of(p);
+    cef_mouse_event_t event = {.x = at.x - in.x, .y = at.y - in.y};
+    p->host->send_mouse_wheel_event(p->host, &event, dx, dy);
 }
 - (void)send:(cef_touch_event_type_t)type finger:(int)i {
     CGPoint at = [finger[i].touch locationInView:self];
