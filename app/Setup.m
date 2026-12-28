@@ -405,6 +405,7 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 
     [self add:[self title:@"Start"] space:8];
     NSMutableArray *start = [NSMutableArray arrayWithObject:row(nil, @"Start Steam when the app opens", @"To undo it in Steam, hold the controller button at the top", toggle(@"startAtOnce"))];
+    [start addObject:row(nil, @"Steam fills the screen", @"Wider than the usual 16:9, from the camera to the other end", toggle(@"fillScreen"))];
     if (unlock_possible()) {
         UIAction *(^way)(NSString *, bool) = ^(NSString *name, bool yes) {
             UIAction *a = [UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *x) { [self useOwn:yes]; }];
@@ -473,7 +474,7 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 - (void)reset:(bool)steam {
     ++self.checkGeneration;
     unlock_forget();
-    for (NSString *key in @[@"setUp", @"vpnProfile", @"unlockItself", @"startAtOnce", @"signedSteam"]) [SAVED removeObjectForKey:key];
+    for (NSString *key in @[@"setUp", @"vpnProfile", @"unlockItself", @"startAtOnce", @"signedSteam", @"fillScreen"]) [SAVED removeObjectForKey:key];
     if (steam) valve_forget();
     self.vpn = -1;
     self.problem = nil;

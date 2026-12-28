@@ -756,13 +756,23 @@ void cef_host_type(int vk, const char *name, const char *text) {
     });
 }
 
+// With "Steam fills the screen": what stays free at the camera's end of the phone, and at the other one, where the corners are round.
+static bool filled;
+static CGFloat at_camera, at_corners;
 // Main thread: puts the screen into the app's view, scaled to fit.
 void cef_host_show(UIView *in, NSString *steam) {
     steam_dir = steam;
     CGSize s = UIScreen.mainScreen.bounds.size;
     UIEdgeInsets edge = in.window.safeAreaInsets;
-    CGFloat shape = (MAX(s.width, s.height) - 2 * MAX(MAX(edge.top, edge.bottom), MAX(edge.left, edge.right))) / MIN(s.width, s.height);
-    if (shape > 1.6) page_wide = (int)(800 * MIN(shape, 16 / 9.)) & ~1; else page_tall = (int)(1280 / shape) & ~1;
+    CGFloat inset = MAX(MAX(edge.top, edge.bottom), MAX(edge.left, edge.right));
+    CGFloat shape = (MAX(s.width, s.height) - 2 * inset) / MIN(s.width, s.height);
+    filled = [NSUserDefaults.standardUserDefaults boolForKey:@"fillScreen"];
+    if (filled) {
+        at_camera = inset > 40 ? inset : 0;  // a notch or an island, not a tablet's bar for the time
+        at_corners = at_camera ? 24 : 0;
+        shape = (MAX(s.width, s.height) - at_camera - at_corners) / MIN(s.width, s.height);
+    }
+    if (shape > 1.6) page_wide = (int)(800 * (filled ? shape : MIN(shape, 16 / 9.))) & ~1; else page_tall = (int)(1280 / shape) & ~1;
     probe_log("Steam's screen: %dx%d", page_wide, page_tall);
     screen = [[CefScreen alloc] initWithFrame:CGRectMake(0, 0, page_wide, page_tall)];
     screen.clipsToBounds = YES;
@@ -788,9 +798,14 @@ void cef_host_compose(int state) {
 }
 void cef_host_fit(void) {
     CGSize s = screen.superview.bounds.size;
-    CGFloat k = MIN(s.width / page_wide, s.height / page_tall);
+    CGFloat left = 0, right = 0;
+    if (filled && s.width > s.height) {
+        bool camera_left = screen.window.windowScene.interfaceOrientation == UIInterfaceOrientationLandscapeRight;
+        left = camera_left ? at_camera : at_corners; right = camera_left ? at_corners : at_camera;
+    }
+    CGFloat room = s.width - left - right, k = MIN(room / page_wide, s.height / page_tall);
     CGAffineTransform scale = CGAffineTransformMakeScale(k, k);
-    CGPoint center = CGPointMake(s.width / 2, s.height / 2);
+    CGPoint center = CGPointMake(left + room / 2, s.height / 2);
     if (!CGAffineTransformEqualToTransform(screen.transform, scale)) screen.transform = scale;
     if (!CGPointEqualToPoint(screen.center, center)) screen.center = center;
 }
