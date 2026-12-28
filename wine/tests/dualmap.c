@@ -14,12 +14,15 @@ static void put(unsigned char *write, unsigned char *exec, int value, int flush)
     if (flush) FlushInstructionCache(GetCurrentProcess(), exec, sizeof(code));
 }
 
+static int failed;
+
 static void run(const char *name, unsigned char *write, unsigned char *exec, size_t at, int value, int flush) {
     printf("dualmap: %s ...\n", name);
     fflush(stdout);
     put(write + at, exec + at, value, flush);
     int (*f)(void) = (int (*)(void))(void *)(exec + at);
     int got = f();
+    if (got != value) failed = 1;
     printf("dualmap: %s %s (%d, wanted %d)\n", name, got == value ? "ok" : "FAILED", got, value);
     fflush(stdout);
 }
@@ -49,5 +52,5 @@ int main(void) {
     }
     run("committed after mapping", write, exec, 0x100, 45, 1);
     printf("dualmap: done\n");
-    return 0;
+    return failed;
 }
