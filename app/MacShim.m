@@ -13,12 +13,25 @@ void shim_hit(const char *name) {
     if (probe_log) probe_log("shim: %s", name);
 }
 
-STUB(AEBuildAppleEvent) STUB(AESendMessage) STUB(LSRegisterURL) STUB(LSCopyKindStringForRef)
+STUB(LSRegisterURL) STUB(LSCopyKindStringForRef)
 STUB(BreakpadCreate) STUB(BreakpadRelease) STUB(BreakpadAddUploadParameter) STUB(BreakpadGenerateAndSendReport)
 STUB(BreakpadSetComment) STUB(BreakpadSetFilterCallback)
 STUB(DASessionCreate) STUB(DADiskCreateFromBSDName) STUB(DADiskCopyDescription)
 STUB(CGDisplayCopyDisplayMode) STUB(CGDisplayModeRelease)
 STUB(CGEventCreate) STUB(CGEventCreateMouseEvent) STUB(CGEventSourceButtonState) STUB(CGEventSourceKeyState)
+
+// Steam restarts or shuts down the computer with a system message to macOS. An app can do neither to the phone, and Steam waits behind a black screen
+// for it to happen, so the app closes: opening it again starts Steam anew.
+static uint32_t power_message;
+EX int AEBuildAppleEvent(uint32_t event_class, uint32_t event) { hit("AEBuildAppleEvent"); power_message = event == 'rest' || event == 'shut' ? event : 0; return 0; }
+EX int AESendMessage(void) {
+    hit("AESendMessage");
+    if (power_message) {
+        if (probe_log) probe_log("Steam asked to %s: closing the app", power_message == 'rest' ? "restart" : "shut down");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ _exit(0); });
+    }
+    return 0;
+}
 
 // Classic file and process managers: report "not found" so callers take their error path.
 #define FAIL(name, code) EX int name(void) { hit(#name); return code; }
