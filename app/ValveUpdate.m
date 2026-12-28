@@ -128,11 +128,15 @@ static bool windows_files(NSString *version) {
     return true;
 }
 
+static bool complete_version(NSString *v) {
+    return v.length && has(v, @"complete") && has(v, [@"have/" stringByAppendingString:FOR_WINDOWS]) &&
+        windows_files(v);
+}
+
 static NSArray<NSString *> *versions(void) {  // complete ones, newest first
     NSMutableArray *a = [NSMutableArray new];
     for (NSString *v in [FM contentsOfDirectoryAtPath:base error:nil])
-        if (v.longLongValue && has(v, @"complete") && has(v, [@"have/" stringByAppendingString:FOR_WINDOWS]) &&
-            windows_files(v)) [a addObject:v];
+        if (v.longLongValue && complete_version(v)) [a addObject:v];
     [a sortUsingComparator:^(NSString *x, NSString *y) { return x.longLongValue < y.longLongValue ? NSOrderedDescending : NSOrderedAscending; }];
     return a;
 }
@@ -283,7 +287,7 @@ bool valve_here(void) { set_base(); return choose(); }
 bool valve_pinned_here(void) {
     set_base();
     NSString *v = pinned_version();
-    return v.length && has(v, @"complete");
+    return complete_version(v);
 }
 bool valve_download_pinned(Tell tell) {
     set_base();
@@ -299,12 +303,12 @@ bool valve_download_pinned(Tell tell) {
         hashes[name] = p[1];
         sizes[name] = p[2];
     }
-    return files[@"steamui_websrc_all"] && files[@"bins_client_osx"] && install_packages(v, files, hashes, sizes, tell);
+    return files[@"steamui_websrc_all"] && files[@"bins_client_osx"] && files[FOR_WINDOWS] && install_packages(v, files, hashes, sizes, tell);
 }
 NSString *valve_local(NSString *steam, bool prepare) {
     set_base();
     NSString *version = prepare ? choose() : pinned_version();
-    if (!version.length || !has(version, @"complete")) return nil;
+    if (!complete_version(version)) return nil;
     if (!prepare && !lay_shared(version, steam)) return nil;
     in_use = version;
     return at(version, @"");
