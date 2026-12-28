@@ -119,7 +119,9 @@ template <class Side> struct Sync : Side {
         if (!more) complete = scans;
         work.scans++;
         work.bytes += length;
-        return {length, length ? ++issued : 0, after, more};
+        // Zero denotes a control message or an empty batch.
+        if (length && !++issued) ++issued;
+        return {length, length ? issued : 0, after, more};
     }
     uint32_t diff(uint32_t unit, uint8_t *twin, uint8_t *out) {
         const uint8_t *now = this->at(unit);
@@ -156,7 +158,7 @@ template <class Side> struct Sync : Side {
         return sizeof c + kUnit;
     }
     void apply(const uint8_t *in, uint32_t length, uint32_t ticket, uint32_t after) {
-        for (uint32_t spins = 0, seen; int32_t((seen = __atomic_load_n(&applied, __ATOMIC_ACQUIRE)) - after) < 0; spins++) this->pause(spins, &applied, seen);
+        for (uint32_t spins = 0, seen; after && int32_t((seen = __atomic_load_n(&applied, __ATOMIC_ACQUIRE)) - after) < 0; spins++) this->pause(spins, &applied, seen);
         if (!ticket) return;
         applyLocked(in, length);
         __atomic_store_n(&applied, ticket, __ATOMIC_SEQ_CST);
