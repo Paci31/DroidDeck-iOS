@@ -71,7 +71,7 @@ int main(void) { @autoreleasepool {
     NSData *incomplete = [[NSData alloc] initWithBase64EncodedString:@"UEsDBBQAAAAAAAAAIQDuQOUFBwAAAAcAAAAXAAAAbGVnYWN5Y29tcGF0L3NhbXBsZS50eHRmaXh0dXJlUEsBAhQDFAAAAAAAAAAhAO5A5QUHAAAABwAAABcAAAAAAAAAAAAAAIABAAAAAGxlZ2FjeWNvbXBhdC9zYW1wbGUudHh0UEsFBgAAAAABAAEARQAAADwAAAAAAA==" options:0];
     NSData *good = [[NSData alloc] initWithBase64EncodedString:@"UEsDBBQAAAAAAAAAIQDuQOUFBwAAAAcAAAAQAAAAbGlid2luZG93cy5keWxpYmZpeHR1cmVQSwMEFAAAAAAAAAAhAO5A5QUHAAAABwAAAA0AAAB3aW5kb3dzLnN0YXRlZml4dHVyZVBLAQIUAxQAAAAAAAAAIQDuQOUFBwAAAAcAAAAQAAAAAAAAAAAAAACAAQAAAABsaWJ3aW5kb3dzLmR5bGliUEsBAhQDFAAAAAAAAAAhAO5A5QUHAAAABwAAAA0AAAAAAAAAAAAAAIABNQAAAHdpbmRvd3Muc3RhdGVQSwUGAAAAAAIAAgB5AAAAZwAAAAAA" options:0];
     int failed=0;
-    NSArray *cases=@[@"first",@"replace",@"commit-error",@"wrong-size",@"wrong-hash",@"stale-zip",@"http",@"malformed",@"staging",@"incomplete",@"prepared",@"prepared-error"];
+    NSArray *cases=@[@"first",@"replace",@"commit-error",@"wrong-size",@"wrong-hash",@"stale-zip",@"http",@"malformed",@"staging",@"incomplete",@"prepared",@"prepared-error",@"prepared-web",@"prepared-proton",@"prepared-loader"];
     for (NSString *name in cases) @autoreleasepool {
         scenario=name;
         requests=0;
@@ -84,7 +84,10 @@ int main(void) { @autoreleasepool {
         if (!first && (![FM createDirectoryAtPath:live withIntermediateDirectories:NO attributes:nil error:nil] ||
                        ![good writeToFile:old atomically:YES])) abort();
         BOOL personal=[name hasPrefix:@"prepared"];
-        NSString *personalFile=[live stringByAppendingPathComponent:@"aarch64-windows/code.dylib"];
+        NSString *marker=[name isEqual:@"prepared-loader"] ? @"libwindows.dylib" :
+            [name isEqual:@"prepared-web"] ? @"web/index.html" :
+            [name isEqual:@"prepared-proton"] ? @"prepared/lib/wine/aarch64-windows/proton.dylib" : @"aarch64-windows/code.dylib";
+        NSString *personalFile=[live stringByAppendingPathComponent:marker];
         if (personal) {
             if (![FM createDirectoryAtPath:personalFile.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil] ||
                 ![good writeToFile:personalFile atomically:YES]) abort();
@@ -99,7 +102,7 @@ int main(void) { @autoreleasepool {
                                  @"size":@(zipData.length+[name isEqual:@"wrong-size"])};
         if (![[NSJSONSerialization dataWithJSONObject:manifest options:0 error:nil] writeToFile:[root stringByAppendingPathComponent:@"pack.json"] atomically:YES]) abort();
         BOOL ok=windows_download(^(double part){});
-        BOOL success=first || [name isEqual:@"replace"] || [name isEqual:@"staging"] || [name isEqual:@"prepared"];
+        BOOL success=first || [name isEqual:@"replace"] || [name isEqual:@"staging"] || (personal && ![name isEqual:@"prepared-error"]);
         BOOL previous=[[NSData dataWithContentsOfFile:old] isEqual:good];
         BOOL payload=[FM fileExistsAtPath:[live stringByAppendingPathComponent:@"libwindows.dylib"]];
         BOOL pass=ok==success && windows_here()==success && previous==(personal || !success) && payload==success && requests==1 &&
@@ -107,7 +110,11 @@ int main(void) { @autoreleasepool {
         if (personal) {
             BOOL kept=[[NSData dataWithContentsOfFile:personalFile] isEqual:good];
             printf("personalKept=%d selectedClassic=%d\n",kept,[windows_folder() isEqual:live]);
-            pass &= kept && [windows_folder() isEqual:live];
+            pass &= kept && [windows_folder() isEqual:live] && !prepared_windows();
+            if (kept && success) {
+                if (![FM removeItemAtPath:([name isEqual:@"prepared-loader"] ? personalFile : personalFile.stringByDeletingLastPathComponent) error:nil]) abort();
+                pass &= [windows_folder() isEqual:live] && windows_here();
+            }
         }
         if (success && ok && payload) {
             NSString *loader=[live stringByAppendingPathComponent:@"libwindows.dylib"];
@@ -126,6 +133,19 @@ int main(void) { @autoreleasepool {
         if(!pass) failed++;
         if (![FM removeItemAtPath:root error:nil]) abort();
     }
+    root=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    for (NSString *leaf in @[@"libwindows.dylib", @"windows.state", @"aarch64-windows/code.dylib",
+                              @"prepared/lib/wine/aarch64-windows/proton.dylib",
+                              @"web/index.html", @"web/page.mjs", @"web/thread.mjs", @"web/later.mjs",
+                              @"web/worker.mjs", @"web/helpers.wasm", @"web/helpers-worker.wasm"]) {
+        NSString *file=[personal_windows() stringByAppendingPathComponent:leaf];
+        if (![FM createDirectoryAtPath:file.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil] ||
+            ![NSData.data writeToFile:file atomically:YES]) abort();
+        if (prepared_windows()) failed++;
+        if (![good writeToFile:file atomically:YES]) abort();
+    }
+    if (!prepared_windows()) failed++;
+    if (![FM removeItemAtPath:root error:nil]) abort();
     printf("cases=%lu failures=%d\n",(unsigned long)cases.count,failed);
     return failed!=0;
 }}
