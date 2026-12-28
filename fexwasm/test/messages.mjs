@@ -11,7 +11,7 @@ const helpers = new WebAssembly.Module(Uint8Array.of(
     10,4,1,2,0,11));
 const memory = new WebAssembly.Memory({ initial: 65536, maximum: 65536, shared: true });
 const views = new Map();
-const kinds = [17, 21, 18, 20, 16, 19]; // Install miss, Forget, Part, Query, Run, Quit
+const kinds = [17, 21, 18, 20, 16, 16, 19]; // Install miss, Forget, Part, Query, two Runs, Quit
 const request = new Uint32Array(16), replies = [];
 let index = 0;
 await run(0, memory, helpers, {
@@ -22,7 +22,7 @@ await run(0, memory, helpers, {
         request[0] = index + 1;
         request[1] = kinds[index];
         view.set(new Uint8Array(request.buffer));
-        if (view.length > 64) view.fill(42, 64, 80);
+        if (view.length > 64) view.fill(index === 4 ? 42 : 87, 64, 80);
     },
     write(view, at) {
         assert.equal(at, 4 << 20);
@@ -35,8 +35,9 @@ await run(0, memory, helpers, {
         } else {
             assert.equal(seq, index);
             replies.push([kind, view.length]);
-            if (kind === 0) assert.equal(view[64], 42);
+            assert.equal(new Uint32Array(view.buffer)[9], 0); // no deferred calls or evictions
+            if (kind === 0) assert.equal(view[64], index === 4 ? 42 : 87);
         }
     }
 });
-assert.deepEqual(replies, [[17,64], [21,64], [18,64], [20,64], [0,3232]]);
+assert.deepEqual(replies, [[17,64], [21,64], [18,64], [20,64], [0,3232], [0,3232]]);
