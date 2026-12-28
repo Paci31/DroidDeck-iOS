@@ -10,6 +10,7 @@ const helpers = new WebAssembly.Module(Uint8Array.of(
     5,...Buffer.from("begin"),0,0, 3,...Buffer.from("end"),0,0, 7,...Buffer.from("collect"),0,0,
     10,4,1,2,0,11));
 const memory = new WebAssembly.Memory({ initial: 65536, maximum: 65536, shared: true });
+const views = new Map();
 const kinds = [17, 21, 18, 20, 16, 19]; // Install miss, Forget, Part, Query, Run, Quit
 const request = new Uint32Array(16), replies = [];
 let index = 0;
@@ -25,6 +26,8 @@ await run(0, memory, helpers, {
     },
     write(view, at) {
         assert.equal(at, 4 << 20);
+        if (views.has(view.length)) assert.equal(view, views.get(view.length));
+        views.set(view.length, view);
         const [seq, kind] = new Uint32Array(view.buffer, 0, 2);
         if (view.length === 4) {
             assert.equal(replies.length, ++index);

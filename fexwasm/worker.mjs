@@ -74,20 +74,24 @@ export async function run(thread, memory, helpersModule, platform) {
     const head = new Uint32Array(inbox.buffer, 0, 16), first = inbox.subarray(0, 64);
     const answer = new Uint32Array(outbox.buffer, 0, 16);
 
+    // Fixed replies share outbox storage. The channel consumes each view synchronously.
+    const sequenceView = outbox.subarray(0, 4), header = outbox.subarray(0, 64), full = outbox.subarray(0, 64 + STATE);
+
     const reply = (kind, changes, ticket, after) => {
         answer[1] = kind; answer[2] = changes; answer[3] = inCollect * 1000; answer[4] = ticket; answer[5] = after; answer[8] = inGuest * 1000;
-        const calls = kind === Install ? new Uint8Array(Uint32Array.from(gone).buffer) : later && (kind < Run || kind === Part) ? later.take() : first.subarray(0, 0);
-        answer[9] = calls.length;
+        const calls = kind === Install ? (gone.length ? new Uint8Array(Uint32Array.from(gone).buffer) : null)
+            : later && (kind < Run || kind === Part) ? later.take() : null;
+        answer[9] = calls?.length ?? 0;
         for (let i = 0; i < 5; i++) answer[10 + i] = words[result + 4 + i]; // for the trace
-        if (calls.length) platform.write(calls, HALF + BODY + ROOM);
+        if (calls?.length) platform.write(calls, HALF + BODY + ROOM);
         // Link::finish only consumes state on the final guest reply.
         // A control acknowledgement without changes needs just the header.
         const headerOnly = !changes && (kind === Install || kind === Forget || kind === Part || kind === Query);
         if (!headerOnly) outbox.set(bytes.subarray(base, base + STATE), 64);
         if (changes) { outbox.set(bytes.subarray(box, box + changes), BODY); platform.write(outbox.subarray(0, BODY + changes), HALF); }
-        else platform.write(outbox.subarray(0, headerOnly ? 64 : 64 + STATE), HALF);
+        else platform.write(headerOnly ? header : full, HALF);
         answer[0] = sequence;
-        platform.write(outbox.subarray(0, 4), HALF);
+        platform.write(sequenceView, HALF);
     };
     const receive = () => {
         for (let spins = 0; ; spins++) {
@@ -143,7 +147,7 @@ export async function run(thread, memory, helpersModule, platform) {
     // Without the lookup table each way in passes through run() once more, which notes the turn.
     const newTurn = () => { turn++; sinceTurn = 0; bytes.fill(0, lookup, lookup + 0x80000); };
     const install = async () => { // how it went: Installed in sync.h
-        gone = [];
+        gone.length = 0;
         const size = head[3], count = head[7];
         if (!count) {
             const had = units.get(head[6]);
