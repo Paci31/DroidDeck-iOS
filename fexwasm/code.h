@@ -42,6 +42,7 @@ private:
     static constexpr uint32_t kRestless = 8;
     bool careful(uint64_t pc) { return !quiet.contains(pc) && (!engine || restless.contains(pc) || !engine(ctx, pc)); }
     std::vector<Range> ranges;
+    std::unordered_map<uint32_t, std::weak_ptr<Unit>> active;
     // What was unmapped or made writable, for when the same bytes are there again: programs load and unload a library many times.
     std::unordered_multimap<uint64_t, std::shared_ptr<Unit>> parked;
     std::deque<std::shared_ptr<Unit>> oldest;

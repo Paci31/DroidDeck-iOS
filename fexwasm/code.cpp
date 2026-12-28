@@ -24,6 +24,7 @@ template <class F> bool Code::each(const Unit &u, F f) {
     return true;
 }
 void Code::add(const std::shared_ptr<Unit> &u) {
+    active.emplace(u->id, u);
     for (uint64_t e : u->code.entries) known.emplace(e, u);
     for (auto &[low, high] : u->code.ranges) ranges.push_back({low, high, u->id});
 }
@@ -82,13 +83,18 @@ void Code::forget(uint64_t low, uint64_t high) {
     hit.erase(std::unique(hit.begin(), hit.end()), hit.end());
     const auto is = [&](uint32_t id) { return std::binary_search(hit.begin(), hit.end(), id); };
     std::erase_if(ranges, [&](auto &r) { return is(r.id); });
-    std::unordered_map<uint32_t, std::shared_ptr<Unit>> units;
-    std::erase_if(known, [&](auto &e) { return is(e.second->id) && (units.emplace(e.second->id, e.second), true); });
     for (uint32_t id : hit) {
-        const auto u = units.find(id);
-        const bool keep = u != units.end() && !u->second->bytes.empty();
+        auto u = active.at(id).lock();
+        active.erase(id);
+        // Two translations can include the same entry. Only erase the
+        // mapping owned by this unit, even when the other one is parked.
+        if (u) for (uint64_t e : u->code.entries) {
+            const auto it = known.find(e);
+            if (it != known.end() && it->second == u) known.erase(it);
+        }
+        const bool keep = u && !u->bytes.empty();
         gone.push_back(keep ? id : id | kDead);
-        if (keep) park(u->second);
+        if (keep) park(u);
     }
 }
 void Code::tell(Port &port) {
