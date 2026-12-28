@@ -387,18 +387,26 @@ void *madeira_vulkan_symbol(const char *name) {
 
 // When the program's threads are gone. Returns how many objects it had left.
 int vulkan_end(void) {
-    extern int gpu_lost;  // changes.py
     int n = 0;
+    bool left = false;
     for (int i = 0; i < SLOTS; i++) {
         VkDevice dev = devices[i].device;
         if (!dev) continue;
         // Work can wait for a signal that the program would have given. It is then left where it is, and so is its device.
+        // Each device is asked: that one of them is lost says nothing of the others.
         dispatch_semaphore_t idle = dispatch_semaphore_create(0);
         PFN_vkDeviceWaitIdle wait = devices[i].DeviceWaitIdle;
-        if (!gpu_lost) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ wait(dev); dispatch_semaphore_signal(idle); });
-        if (!gpu_lost && dispatch_semaphore_wait(idle, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC))) { NSLog(@"vulkan: the graphics chip still waits for the program"); return n; }
-        n += drop_device(&devices[i]);
+        __block VkResult result;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ result = wait(dev); dispatch_semaphore_signal(idle); });
+        if (dispatch_semaphore_wait(idle, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC))) {
+            NSLog(@"vulkan: the graphics chip still waits for the program");
+            left = true;
+        } else if (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST) {
+            NSLog(@"vulkan: the graphics chip could not be waited for (%d)", result);
+            left = true;
+        } else n += drop_device(&devices[i]);
     }
+    if (left) return n;  // what is left still uses the surfaces and its instance
     if (surfaces) {
         long count = CFDictionaryGetCount(surfaces);
         CFDictionaryApplyFunction(surfaces, release_surface, NULL);
