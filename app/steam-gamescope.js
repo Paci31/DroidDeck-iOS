@@ -151,3 +151,20 @@
   }, 500);
   window.steamGamescope = { state, wanted, kept: () => kept };
 })();
+
+// An app cannot put the phone to sleep, and after Sleep Steam waits behind a black screen for a wake that never comes. Here the next touch or button is the wake.
+(() => {
+  const system = window.SteamClient?.System;
+  if (!system) return;
+  system.SuspendPC = () => setTimeout(() => {
+    const page = window.SteamUIStore?.WindowStore?.GamepadUIMainWindowInstance?.BrowserWindow?.document;
+    const wake = () => {
+      if (!window.SuspendResumeStore?.m_bSuspending) return;
+      page?.removeEventListener("pointerdown", wake, true);
+      buttons?.unregister();
+      SuspendResumeStore.OnResumeFromSuspend();
+    };
+    page?.addEventListener("pointerdown", wake, true);
+    const buttons = SteamClient.Input?.RegisterForControllerInputMessages((controller, button, pressed) => pressed === true && wake());
+  }, 500);
+})();
