@@ -98,11 +98,27 @@ function bindAgain() {
   console.log('sameWindow', JSON.stringify(sent), 'subscriptions',keys.length,'calls',calls,'resume',resumed,'scope',scans);
   return JSON.stringify(sent)==='["keyboard 0","composition 2"]' && keys.length===2 && calls===2 && resumed===1 && scans===1;
 }
-let failures=bindAgain()?0:1;
+// Steam lists a window of a game again after the game is over.
+function closedWindow() {
+  let poll, seen;
+  const windows = new Map([[5, {}], [7, {}], [769, {}]]), status = {5: 11, 7: 4}, removed = [];
+  const screen = { SetComposition(){} };
+  const page = { CompositionStateStore:{m_mapFocusableApps:windows}, BrowserWindow:{SteamClient:{Window:screen}} };
+  const store = { m_runningAppIDs:[], OnGameRunStateChanged(){}, SetRunningApp(){},
+    WindowStore:{GamepadUIMainWindowInstance:page, RemoveRunningAppWindowIDs(app){ removed.push(app); }},
+    ScopeRunningApps(){ seen = [...windows.keys()]; } };
+  require('node:vm').runInNewContext(match[1], { window:{SteamUIStore:store}, state:{}, console:{debug(){}},
+    appStore:{GetAppOverviewByAppID:(app) => ({display_status:status[app]})}, setInterval(f){poll=f;}, setTimeout(){} });
+  poll();
+  store.ScopeRunningApps();
+  console.log('closedWindow', JSON.stringify(seen), JSON.stringify(removed));
+  return JSON.stringify([seen, removed]) === '[[7,769],[5]]';
+}
+let failures=(bindAgain()?0:1)+(closedWindow()?0:1);
 for(const [events,expected] of cases){
   const got=play(events);
   if(JSON.stringify(got)!==JSON.stringify(expected))failures++;
   console.log('messages',got.length,'expected',expected.length,'first',JSON.stringify(got.slice(0,3)));
 }
-console.log('cases',cases.length+1,'failures',failures);
+console.log('cases',cases.length+2,'failures',failures);
 process.exitCode=failures?1:0;

@@ -170,7 +170,9 @@
     // Steam takes a game for running as long as it knows a window of it, and nobody tells it here that the window is gone.
     const wrappedScope = store.ScopeRunningApps = function () {
       if (!current()) return scope.call(this);
-      for (const app of [...this.m_runningAppIDs]) if (![1, 2, 4].includes(appStore.GetAppOverviewByAppID(app)?.display_status)) {
+      // A later report of the windows brings back one of a game that is over, so those are looked through too. 769 is Steam, 413090 its overlay.
+      const listed = new Set([...this.m_runningAppIDs, ...page.CompositionStateStore?.m_mapFocusableApps?.keys() ?? []]);
+      for (const app of listed) if (app !== 769 && app !== 413090 && ![1, 2, 4].includes(appStore.GetAppOverviewByAppID(app)?.display_status)) {
         page.CompositionStateStore.m_mapFocusableApps.delete(app);
         this.WindowStore.RemoveRunningAppWindowIDs(app);
       }
