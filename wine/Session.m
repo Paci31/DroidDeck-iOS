@@ -331,18 +331,36 @@ static int close_files(void) {
     return n;
 }
 
-// Metal's objects, as far as DXMT owns them: how many references it has. A table with open addressing; a place once used keeps its object's address.
+// Metal's objects, as far as DXMT owns them: how many references it has. Linear probing, keeping only live addresses.
 enum { OBJECTS = 1 << 17 };
 static struct { void *object; int references; void (*end)(void *); } object[OBJECTS];  // end: for what is not an object of Metal's
 static os_unfair_lock objects_lock = OS_UNFAIR_LOCK_INIT;
 static int objects_used;
+static bool releasing;
+static uint32_t slot_for(void *o) { return ((uint64_t)o >> 4) * 0x9E3779B1u % OBJECTS; }
+// Close a hole without breaking lookups through a cluster, including wraparound.
+static void forget(uint32_t hole) {
+    for (uint32_t i = (hole + 1) % OBJECTS; object[i].object; i = (i + 1) % OBJECTS) {
+        uint32_t home = slot_for(object[i].object);
+        if ((hole + OBJECTS - home) % OBJECTS < (i + OBJECTS - home) % OBJECTS) {
+            object[hole] = object[i];
+            hole = i;
+        }
+    }
+    memset(&object[hole], 0, sizeof object[hole]);
+    objects_used--;
+}
 static void refer(void *o, int by, void (*end)(void *)) {
     if (!o) return;
-    uint32_t i = ((uint64_t)o >> 4) * 0x9E3779B1u % OBJECTS;
+    uint32_t i = slot_for(o);
     os_unfair_lock_lock(&objects_lock);
     while (object[i].object && object[i].object != o) i = (i + 1) % OBJECTS;
     if (!object[i].object && by > 0 && objects_used < OBJECTS * 3 / 4) { object[i].object = o; objects_used++; }
-    if (object[i].object && object[i].references + by >= 0) { object[i].references += by; object[i].end = end; }
+    if (object[i].object && object[i].references + by >= 0) {
+        object[i].references += by;
+        object[i].end = end;
+        if (!object[i].references && !releasing) forget(i);
+    }
     os_unfair_lock_unlock(&objects_lock);
 }
 void *metal_owned(void *o) { refer(o, 1, NULL); return o; }
@@ -350,6 +368,8 @@ void metal_released(void *o) { refer(o, -1, NULL); }
 void metal_made(void *o, void (*end)(void *)) { refer(o, 1, end); }
 void metal_ended(void *o) { refer(o, -1, NULL); }
 static int release_objects(void) {
+    // Destructors can themselves release objects. Do not move entries mid-sweep.
+    releasing = true;
     int n = 0, odd = 0;
     for (int i = 0; i < OBJECTS; i++) if (object[i].references && object[i].end) { object[i].end(object[i].object); object[i].references = 0; n++; }
     for (int i = 0; i < OBJECTS; i++) if (object[i].references) {
@@ -362,6 +382,7 @@ static int release_objects(void) {
     }
     memset(object, 0, sizeof object);
     objects_used = 0;
+    releasing = false;
     return n;
 }
 
