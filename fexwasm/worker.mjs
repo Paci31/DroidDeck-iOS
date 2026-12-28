@@ -175,13 +175,15 @@ export async function run(thread, memory, helpersModule, platform) {
             return 2;
         }
         const data = inbox.subarray(BODY + ROOM, BODY + ROOM + size);
-        platform.read(data, BODY + ROOM);
-        const entries = new BigUint64Array(inbox.buffer, BODY + ROOM, count).slice(), ways = new Uint32Array(inbox.buffer, BODY + ROOM + count * 8, count).slice();
-        const slots = ways.reduce((most, way) => Math.max(most, (way & 0xfffff) + 1), 0);
         let module, how = 0;
         if (head[8]) { how = 1; shrink(0.4); newTurn(); await platform.collect?.(gone.length); }
         if (platform.shared.has(head[6])) module = await platform.shared.get(head[6]);
         const shared = !!module;
+        // The entries and ways are local to this worker even when the
+        // compiled module is shared. A missed loan still needs the bytes.
+        platform.read(shared ? data.subarray(0, count * 12) : data, BODY + ROOM);
+        const entries = new BigUint64Array(inbox.buffer, BODY + ROOM, count).slice(), ways = new Uint32Array(inbox.buffer, BODY + ROOM + count * 8, count).slice();
+        const slots = ways.reduce((most, way) => Math.max(most, (way & 0xfffff) + 1), 0);
         for (let tries = 0; !module; tries++) {
             try { module = new WebAssembly.Module(data.subarray(count * 12)); } catch (e) {
                 if (tries === 20 || !platform.collect) { platform.say?.(String(e)); return 2; }
