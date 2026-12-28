@@ -24,15 +24,9 @@ extern void *shell_view(const char *path, size_t *size, bool *known);
 extern NSString *valve_for_windows(void);
 
 static void *lib;
-static NSString *windows_folder(void) {
-    return [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"windows"];
-}
-// prefix: folder with drive_c. program: a Windows path or the name of one of Wine's own programs.
-// Without the unlock (shell.m) only files that were prepared and signed run, see fexwasm/wine/signed.py.
 extern bool shell_signed(void);
-static bool prepared_windows(void) {
-    return [NSFileManager.defaultManager fileExistsAtPath:[windows_folder() stringByAppendingPathComponent:@"aarch64-windows/code.dylib"]];
-}
+#import "WindowsFolder.h"
+static NSString *windows_folder(void) { return shell_signed() ? personal_windows() : classic_windows(); }
 static bool load(void) {
     if (lib) return true;
     if (shell_signed() && !prepared_windows()) return false;
@@ -110,23 +104,38 @@ static void link_proton(NSString *proton, NSString *prefix) {
     }
 }
 // A game's Windows folder begins as a copy of the one that comes with Proton. Steam may have put saves from its cloud there before, which stay.
-static void fill(NSString *from, NSString *to) {
+static bool fill(NSString *from, NSString *to) {
     NSFileManager *fm = NSFileManager.defaultManager;
-    [fm createDirectoryAtPath:to withIntermediateDirectories:YES attributes:nil error:nil];
-    for (NSString *n in [fm contentsOfDirectoryAtPath:from error:nil]) {
+    if (![fm createDirectoryAtPath:to withIntermediateDirectories:YES attributes:nil error:nil]) return false;
+    NSArray *names = [fm contentsOfDirectoryAtPath:from error:nil];
+    if (!names) return false;
+    for (NSString *n in names) {
         NSString *source = [from stringByAppendingPathComponent:n], *at = [to stringByAppendingPathComponent:n];
-        if ([[fm attributesOfItemAtPath:source error:nil].fileType isEqual:NSFileTypeDirectory]) fill(source, at);
-        else if (![fm attributesOfItemAtPath:at error:nil] && [fm copyItemAtPath:source toPath:at error:nil]) chmod(at.fileSystemRepresentation, 0644);
+        NSString *type = [fm attributesOfItemAtPath:source error:nil].fileType;
+        if (!type) return false;
+        if ([type isEqual:NSFileTypeDirectory]) {
+            if (!fill(source, at)) return false;
+        } else if (![fm attributesOfItemAtPath:at error:nil]) {
+            if (![fm copyItemAtPath:source toPath:at error:nil]) return false;
+            if ([type isEqual:NSFileTypeRegular]) chmod(at.fileSystemRepresentation, 0644);
+        }
     }
+    return true;
 }
-static void make_prefix(NSString *proton, NSString *prefix, NSString *library) {
+static bool make_prefix(NSString *proton, NSString *prefix, NSString *library) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *share = [proton.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"files/share"], *made = [prefix stringByAppendingPathComponent:@"version"];
     for (NSString *n in @[@"default_pfx_arm64", @"default_pfx"]) {
         NSString *from = [share stringByAppendingPathComponent:n];
         if ([fm fileExistsAtPath:made] || ![fm fileExistsAtPath:[from stringByAppendingPathComponent:@"system.reg"]]) continue;
-        fill(from, prefix);
-        [@"1" writeToFile:made atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        // A conflicting directory or an empty registry is not a completed template.
+        NSString *registry = [prefix stringByAppendingPathComponent:@"system.reg"];
+        NSDictionary *attributes = fill(from, prefix) ? [fm attributesOfItemAtPath:registry error:nil] : nil;
+        if (![attributes.fileType isEqual:NSFileTypeRegular] || !attributes.fileSize ||
+            ![@"1" writeToFile:made atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
+            probe_log("windows: could not finish copying the default prefix");
+            return false;
+        }
         probe_log("windows: new folder from Proton's %s", n.UTF8String);
     }
     // The drives that Proton makes: everything, and the game's Steam library. Without them, a program that is started by its path here, like an installer,
@@ -145,13 +154,27 @@ static void make_prefix(NSString *proton, NSString *prefix, NSString *library) {
     for (NSArray *m in moved) {
         NSString *old = [user stringByAppendingPathComponent:m[0]], *to = [user stringByAppendingPathComponent:m[1]];
         NSString *kind = [fm attributesOfItemAtPath:old error:nil].fileType;
-        if ([kind isEqual:NSFileTypeSymbolicLink]) continue;
-        [fm createDirectoryAtPath:to withIntermediateDirectories:YES attributes:nil error:nil];
-        for (NSString *n in kind ? [fm contentsOfDirectoryAtPath:old error:nil] : nil) [fm copyItemAtPath:[old stringByAppendingPathComponent:n] toPath:[to stringByAppendingPathComponent:n] error:nil];
-        if (kind) [fm moveItemAtPath:old toPath:[old stringByAppendingString:@" BACKUP"] error:nil];
+        if (kind && ![kind isEqual:NSFileTypeDirectory]) continue;
+        if (![fm createDirectoryAtPath:to withIntermediateDirectories:YES attributes:nil error:nil]) continue;
+        if (kind) {
+            NSArray *entries = [fm contentsOfDirectoryAtPath:old error:nil];
+            if (!entries) continue;
+            // Keep the old path live if migration cannot finish. Never replace a game's own saves.
+            BOOL complete = YES;
+            for (NSString *n in entries) {
+                NSString *dest = [to stringByAppendingPathComponent:n];
+                if ([fm attributesOfItemAtPath:dest error:nil]) continue;
+                if (![fm copyItemAtPath:[old stringByAppendingPathComponent:n] toPath:dest error:nil]) {
+                    complete = NO;
+                    break;
+                }
+            }
+            if (!complete || ![fm moveItemAtPath:old toPath:[old stringByAppendingString:@" BACKUP"] error:nil]) continue;
+        }
         [fm createDirectoryAtPath:old.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
         [fm createSymbolicLinkAtPath:old withDestinationPath:m[2] error:nil];
     }
+    return true;
 }
 static NSString *windows;  // the folder that the program is started from
 bool game_start(NSString *prefix, NSString *program, NSString *arguments, NSString *start_in, char *const env[], void *client, void (*over)(int code)) {
@@ -226,7 +249,7 @@ static void test_ended(int code) {
 }
 // Development only: Documents/windows.txt runs one program without Steam. Its lines are the program, its arguments, the folder to start in and variables.
 bool game_test(void) {
-    NSString *documents = windows_folder().stringByDeletingLastPathComponent;
+    NSString *documents = windows_documents();
     NSError *error = nil;
     NSString *text = [NSString stringWithContentsOfFile:[documents stringByAppendingPathComponent:@"windows.txt"] encoding:NSUTF8StringEncoding error:&error];
     if (!text && [error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError) return false;
@@ -248,12 +271,16 @@ bool game_test(void) {
     NSString *common = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"home/Library/Application Support/Steam/steamapps/common"];
     for (NSString *n in [NSFileManager.defaultManager contentsOfDirectoryAtPath:common error:nil])
         if ([n hasPrefix:@"Proton"] && !windows) windows = put_together(proton = [NSString stringWithFormat:@"%@/%@/proton", common, n]);
+    if (proton && !make_prefix(proton, prefix, nil)) {
+        finish_test_setup(documents);
+        return true;
+    }
     char *given[line.count];
     int n = 0;
     for (NSUInteger i = 3; i < line.count; i++) if ([line[i] containsString:@"="]) given[n++] = strdup(line[i].UTF8String);
     given[n] = NULL;
     NSMutableString *arguments = [line[1] mutableCopy];
-    if (proton) { make_prefix(proton, prefix, nil); link_proton(proton, prefix); }
+    if (proton) link_proton(proton, prefix);
     if ([line[0] hasPrefix:@"C:"] && is_32bit([prefix stringByAppendingFormat:@"/drive_c%@", [[line[0] substringFromIndex:2] stringByReplacingOccurrencesOfString:@"\\" withString:@"/"]])) setenv("MADEIRA_WOW_HOLD_WINDOWS", "2", 1);
     // As when Steam runs: with a debugger every exception and signal stops the whole app.
     bool prepared = prepare_windows();
@@ -386,8 +413,9 @@ static void ended(int code) {
     if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC))) probe_log("game: Steam's library does not let go of the game");
     // Steam gives the next game all of the app's settings
     for (NSString *n in @[@"MADEIRA_STEAM_APPID", @"MADEIRA_STEAM_APPPATH", @"MADEIRA_NO_STEAM_IDENTITY", @"MADEIRA_WOW_HOLD_WINDOWS"]) unsetenv(n.UTF8String);
-    if (game_over) game_over(code);
+    // Waking Steam lets the next launch reset the picture count and stop flag.
     ended_early(code);
+    if (game_over) game_over(code);
 }
 static bool is_32bit(NSString *program) {
     // By its name on the disk, which Steam may write differently (MacFiles.m)
@@ -437,7 +465,7 @@ static bool run(char *const argv[], char *const env[], const char *folder, void 
     }
     NSString *prefix = [data ? @(data) : [NSString stringWithFormat:@"%@/steamapps/compatdata/%s", library, id] stringByAppendingPathComponent:@"pfx"];
     NSString *steam = [prefix stringByAppendingPathComponent:@"drive_c/Program Files (x86)/Steam"], *apps = [steam stringByAppendingPathComponent:@"steamapps"];
-    make_prefix(@(argv[0]), prefix, library);
+    if (!make_prefix(@(argv[0]), prefix, library)) return false;
     // Without the unlock only 32-bit programs run (fexwasm), and the one for install scripts is not. Steam asks for it again at the next start.
     if (shell_signed() && !evaluator && !link && !is_32bit(program)) {
         tell(@"This game needs the unlock", @"Steam runs without JIT now, and 64-bit Windows games can't run that way yet. Close DroidDeck, open it again and start Steam with JIT.", nil, nil);

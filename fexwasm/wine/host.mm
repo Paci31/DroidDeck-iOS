@@ -410,14 +410,14 @@ static void sampler();
 static void everyThread();
 static std::mutex reporting; // while a report reads the processes
 // No thread of any program is left, and all of their memory goes next.
-extern "C" __attribute__((visibility("default"))) void fexwasm_stop() { // Session.m
+extern "C" __attribute__((visibility("default"))) bool fexwasm_stop() { // Session.m
     std::lock_guard g(reporting);
     std::vector<Process *> all;
     all.swap(over);
     for (auto &q : processes) if (Process *p = q.exchange(nullptr)) { p->ended = true; all.push_back(p); }
     views.clear();
     { std::lock_guard b(buffersLock); buffers.clear(); }
-    if (all.empty()) return;
+    if (all.empty()) return true;
     dispatch_semaphore_t gone = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_main_queue(), ^{
         for (Process *p : all) {
@@ -432,8 +432,12 @@ extern "C" __attribute__((visibility("default"))) void fexwasm_stop() { // Sessi
         }
         dispatch_semaphore_signal(gone);
     });
-    if (dispatch_semaphore_wait(gone, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) say(@"the pages did not go away");
+    if (dispatch_semaphore_wait(gone, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC))) {
+        say(@"the pages did not go away");
+        return false;
+    }
     say(@"%zu pages closed", all.size());
+    return true;
 }
 // iOS starts to end programs when about a seventh of the device's memory is left.
 static int64_t spare() {

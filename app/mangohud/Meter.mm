@@ -175,7 +175,7 @@ void control_send(int, const char *, unsigned, const char *, unsigned) {}
     overlay_params _params;
     swapchain_stats _stats;
     ImVec2 _window;
-    double _last;
+    double _last, _batteryAt;
     int _preset;
     MeterState _state;
 }
@@ -224,6 +224,7 @@ void control_send(int, const char *, unsigned, const char *, unsigned) {}
     _stats.engineName = "GAMESCOPE";
     _window = ImVec2(_params.width, _params.height);
     _last = CACurrentMediaTime();
+    _batteryAt = 0;
     _clock = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
     [_clock addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
@@ -232,8 +233,13 @@ void control_send(int, const char *, unsigned, const char *, unsigned) {}
     double times[240];
     int n = _state.frames ? _state.frames(times, 240) : 0;
     bool any = false;
-    battery = UIDevice.currentDevice.batteryLevel;
-    charging = UIDevice.currentDevice.batteryState >= UIDeviceBatteryStateCharging;
+    // Battery state changes slowly. Frame timing still consumes every sample.
+    double target = _clock.targetTimestamp;
+    if (!_batteryAt || target < _batteryAt || target - _batteryAt >= 1) {
+        battery = UIDevice.currentDevice.batteryLevel;
+        charging = UIDevice.currentDevice.batteryState >= UIDeviceBatteryStateCharging;
+        _batteryAt = target;
+    }
     HUDElements.scanout_refresh = _state.refresh;
     HUDElements.g_upscaling = HUDElements.g_upscalerSharpens = _state.sharp;
     HUDElements.g_fsrUpscale = _state.sharp;

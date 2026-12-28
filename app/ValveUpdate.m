@@ -22,7 +22,7 @@ static NSString *in_use;     // version number
 
 static NSString *at(NSString *version, NSString *name) { return [[base stringByAppendingPathComponent:version] stringByAppendingPathComponent:name]; }
 static bool has(NSString *version, NSString *name) { return [FM fileExistsAtPath:at(version, name)]; }
-static void mark(NSString *version, NSString *name) { [NSData.data writeToFile:at(version, name) atomically:YES]; }
+static bool mark(NSString *version, NSString *name) { return [NSData.data writeToFile:at(version, name) atomically:YES]; }
 
 // The programs, and everything meant for all systems (pages, pictures, sounds, texts)
 static bool wanted(NSString *package) {
@@ -128,11 +128,15 @@ static bool windows_files(NSString *version) {
     return true;
 }
 
+static bool complete_version(NSString *v) {
+    return v.length && has(v, @"complete") && has(v, [@"have/" stringByAppendingString:FOR_WINDOWS]) &&
+        windows_files(v);
+}
+
 static NSArray<NSString *> *versions(void) {  // complete ones, newest first
     NSMutableArray *a = [NSMutableArray new];
     for (NSString *v in [FM contentsOfDirectoryAtPath:base error:nil])
-        if (v.longLongValue && has(v, @"complete") && has(v, [@"have/" stringByAppendingString:FOR_WINDOWS]) &&
-            windows_files(v)) [a addObject:v];
+        if (v.longLongValue && complete_version(v)) [a addObject:v];
     [a sortUsingComparator:^(NSString *x, NSString *y) { return x.longLongValue < y.longLongValue ? NSOrderedDescending : NSOrderedAscending; }];
     return a;
 }
@@ -283,7 +287,7 @@ bool valve_here(void) { set_base(); return choose(); }
 bool valve_pinned_here(void) {
     set_base();
     NSString *v = pinned_version();
-    return v.length && has(v, @"complete");
+    return complete_version(v);
 }
 bool valve_download_pinned(Tell tell) {
     set_base();
@@ -299,12 +303,12 @@ bool valve_download_pinned(Tell tell) {
         hashes[name] = p[1];
         sizes[name] = p[2];
     }
-    return files[@"steamui_websrc_all"] && files[@"bins_client_osx"] && install_packages(v, files, hashes, sizes, tell);
+    return files[@"steamui_websrc_all"] && files[@"bins_client_osx"] && files[FOR_WINDOWS] && install_packages(v, files, hashes, sizes, tell);
 }
 NSString *valve_local(NSString *steam, bool prepare) {
     set_base();
     NSString *version = prepare ? choose() : pinned_version();
-    if (!version.length || !has(version, @"complete")) return nil;
+    if (!complete_version(version)) return nil;
     if (!prepare && !lay_shared(version, steam)) return nil;
     in_use = version;
     return at(version, @"");
@@ -335,19 +339,31 @@ NSString *valve_use(NSString *steam) {
 
 // Our part of Wine, which runs Windows games: windows-pack.json says where it is and what its hash is. It is downloaded once for every new one. In the app itself
 // it made virus scanners on PCs, which know few of Wine's files, take the whole app away from those who install it from there.
-static NSString *windows_folder(void) { return [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"windows"]; }
+#import "WindowsFolder.h"
+static NSString *windows_folder(void) { return classic_windows(); }
 static NSDictionary *windows_pack(void) {
     NSData *d = [NSData dataWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"windows-pack" ofType:@"json"]];
     id pack = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
     return [pack isKindOfClass:NSDictionary.class] ? pack : nil;
 }
+// The version file can outlive Wine. Check the loader and the snapshot
+// it uses for session reset before accepting a cache or swapping it in.
+static bool wine_files(NSString *dir) {
+    struct stat st;
+    for (NSString *name in @[@"libwindows.dylib", @"windows.state"])
+        if (lstat([dir stringByAppendingPathComponent:name].fileSystemRepresentation, &st) ||
+            !S_ISREG(st.st_mode) || st.st_size <= 0) return false;
+    return true;
+}
 bool windows_here(void) {
     NSString *mark = [NSString stringWithContentsOfFile:[windows_folder() stringByAppendingPathComponent:@"version"] encoding:NSUTF8StringEncoding error:nil];
-    return [mark isEqual:windows_pack()[@"sha256"]] || [mark isEqual:@"dev"];  // dev.sh windows
+    return [mark isEqual:@"dev"] || ([mark isEqual:windows_pack()[@"sha256"]] && wine_files(windows_folder()));
 }
 bool windows_download(Tell tell) {
-    NSString *fresh = [windows_folder() stringByAppendingString:@".new"];
-    NSString *zip = [windows_folder() stringByAppendingPathExtension:@"zip"];
+    NSString *live = windows_folder();
+    if (![FM createDirectoryAtPath:live.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil]) return false;
+    NSString *fresh = [live stringByAppendingString:@".new"];
+    NSString *zip = [live stringByAppendingPathExtension:@"zip"];
     NSDictionary *pack = windows_pack();
     NSString *url = pack[@"url"], *hash = pack[@"sha256"];
     NSNumber *size = pack[@"size"];
@@ -359,12 +375,11 @@ bool windows_download(Tell tell) {
     if (d && !ok) probe_log("windows: Wine package size or hash mismatch");
     if (ok && [FM fileExistsAtPath:fresh]) ok = [FM removeItemAtPath:fresh error:nil];
     if (ok) ok = [FM createDirectoryAtPath:fresh withIntermediateDirectories:NO attributes:nil error:nil] &&
-        unpack(d, fresh, nil) && [hash writeToFile:[fresh stringByAppendingPathComponent:@"version"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        unpack(d, fresh, nil) && wine_files(fresh) && [hash writeToFile:[fresh stringByAppendingPathComponent:@"version"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
     if (ok) {
         // Sibling directories on one volume. Never unlink the working runtime before committing.
-        NSString *live = windows_folder();
         unsigned flag = [FM fileExistsAtPath:live] ? RENAME_SWAP : RENAME_EXCL;
-        ok = renamex_np(fresh.fileSystemRepresentation, live.fileSystemRepresentation, flag) == 0;
+        ok = [live isEqual:windows_folder()] && renamex_np(fresh.fileSystemRepresentation, live.fileSystemRepresentation, flag) == 0;
         if (ok) [[NSURL fileURLWithPath:live isDirectory:YES] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
     }
     [FM removeItemAtPath:fresh error:nil];
@@ -378,7 +393,7 @@ EX NSString *valve_for_windows(void) { return in_use ? at(in_use, [FOR_WINDOWS s
 // Steam's pages are on screen: this version works. Only it and one older working version are kept.
 EX void valve_works(void) {
     if (!in_use || has(in_use, @"good")) return;
-    mark(in_use, @"good");
+    if (!mark(in_use, @"good")) return;
     probe_log("Steam %s works", in_use.UTF8String);
     int older = 0;
     for (NSString *v in versions())

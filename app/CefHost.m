@@ -33,7 +33,7 @@ extern int (*valve_program(const char *name))(int, char **);
 extern void *valve_load(const char *name);
 extern const char *valve_ready(const char *name);
 extern void valve_works(void);
-static volatile bool drawn;
+static _Atomic bool drawn;
 bool cef_host_drawn(void) { return drawn; }
 static Window **last_window;
 
@@ -49,13 +49,14 @@ static Window **last_window;
 // One page: a Chromium browser, the window it belongs to and the layers that show it.
 typedef struct Page {
     cef_render_handler_t render;  // must be first
-    cef_client_t *client;
+    _Atomic(cef_client_t *) client;
     cef_browser_host_t *host;
     Window *window;
     CFTypeRef view;
     CFTypeRef layer, popup, metal[2];
     cef_rect_t popup_at;
     int pictures;
+    _Atomic bool windowHidden;
     bool hidden;  // a page without a window of its own, put away by Steam
 } Page;
 static Page *pages[128];
@@ -82,7 +83,7 @@ static cef_rect_t rect_of(Page *p) {  // on the screen, from its top left corner
 }
 static void place(Page *p) {  // main thread
     CALayer *l = (__bridge CALayer *)p->layer, *q = (__bridge CALayer *)p->popup;
-    if (!placed(p)) { [l removeFromSuperlayer]; return; }
+    if (!p->client || !placed(p)) { [l removeFromSuperlayer]; return; }
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     cef_rect_t at = rect_of(p);
     l.frame = CGRectMake(at.x, at.y, at.width, at.height);
@@ -124,19 +125,41 @@ static void CEF_CALLBACK on_popup_size(cef_render_handler_t *h, cef_browser_t *b
     dispatch_async(dispatch_get_main_queue(), ^{ place(p); });
     RELEASE(b);
 }
+// Only the main thread promotes a version. A queued callback can outlive
+// its window, and auxiliary browsers and popup menus also paint.
+static void first_picture(Page *p) {
+    CALayer *layer = (__bridge CALayer *)p->layer;
+    if (drawn || !p->window || !p->client || !layer.superlayer || CGRectIsEmpty(layer.bounds)) return;
+    // Window visibility can change before its queued layer update.
+    if (p->windowHidden) return;
+    if (!screen || layer.superlayer != screen.layer ||
+        !CGRectIntersectsRect(screen.bounds, layer.frame)) return;
+    for (CALayer *l = layer; l; l = l.superlayer) if (l.hidden || l.opacity <= 0) return;
+    drawn = true;
+    valve_works();
+}
 static void CEF_CALLBACK on_paint(cef_render_handler_t *h, cef_browser_t *b, cef_paint_element_type_t type, size_t n, const cef_rect_t *dirty,
                                   const void *pixels, int w, int height) {
     Page *p = (Page *)h;
-    if (!p->pictures && p->window) { drawn = true; valve_works(); }
-    if (!p->pictures++) probe_log("page %d: first picture, %dx%d, window %u", b->get_identifier(b), w, height, p->window ? p->window->id : 0);
+    if (!p->pictures++) probe_log("page %d: first software paint callback, %dx%d, window %u", b->get_identifier(b), w, height, p->window ? p->window->id : 0);
+    if (!pixels || w <= 0 || height <= 0 || w > INT_MAX / 4) { RELEASE(b); return; }
     CFDataRef data = CFDataCreate(NULL, pixels, (CFIndex)w * height * 4);
+    if (!data) { RELEASE(b); return; }
     CGDataProviderRef from = CGDataProviderCreateWithCFData(data);
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!from || !space) {
+        if (from) CFRelease(from);
+        if (space) CFRelease(space);
+        CFRelease(data); RELEASE(b); return;
+    }
     CGImageRef image = CGImageCreate(w, height, 8, 32, w * 4, space, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst, from,
                                      NULL, false, kCGRenderingIntentDefault);
     CFRelease(space); CFRelease(from); CFRelease(data);
+    if (!image) { RELEASE(b); return; }
     dispatch_async(dispatch_get_main_queue(), ^{
         [CATransaction begin]; [CATransaction setDisableActions:YES];
+        if (!drawn && type == PET_VIEW && p->window)
+            [CATransaction setCompletionBlock:^{ first_picture(p); }];
         ((__bridge CALayer *)(type == PET_POPUP ? p->popup : p->layer)).contents = (__bridge id)image;
         [CATransaction commit];
         CGImageRelease(image);
@@ -165,11 +188,10 @@ static void CEF_CALLBACK on_accelerated_paint(cef_render_handler_t *h, cef_brows
     Page *p = (Page *)h;
     IOSurfaceRef from = info->shared_texture_io_surface;
     size_t w = from ? IOSurfaceGetWidth(from) : 0, height = from ? IOSurfaceGetHeight(from) : 0;
-    if (!p->pictures && p->window) { drawn = true; valve_works(); }
-    if (!p->pictures++) probe_log("page %d: first picture from the graphics chip, %zux%zu, format %x, window %u", b->get_identifier(b), w, height,
+    if (!p->pictures++) probe_log("page %d: first GPU paint callback, %zux%zu, format %x, window %u", b->get_identifier(b), w, height,
                                   from ? IOSurfaceGetPixelFormat(from) : 0, p->window ? p->window->id : 0);
     RELEASE(b);
-    if (!from) return;
+    if (!from || !w || !height) return;
     page_shown();
     @autoreleasepool {
         static id<MTLCommandQueue> queue;
@@ -190,6 +212,15 @@ static void CEF_CALLBACK on_accelerated_paint(cef_render_handler_t *h, cef_brows
         if (!next || next.texture.width != w || next.texture.height != height) return;
         id<MTLCommandBuffer> commands = [queue commandBuffer];
         id<MTLBlitCommandEncoder> copy = [commands blitCommandEncoder];
+        if (!copy) return;
+#if !TARGET_OS_SIMULATOR
+        if (!drawn && type == PET_VIEW) {
+            [next addPresentedHandler:^(id<MTLDrawable> drawable) {
+                if (drawable.presentedTime > 0 && !drawn)
+                    dispatch_async(dispatch_get_main_queue(), ^{ first_picture(p); });
+            }];
+        }
+#endif
         [copy copyFromTexture:picture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, height, 1)
                     toTexture:next.texture destinationSlice:0 destinationLevel:0 destinationOrigin:MTLOriginMake(0, 0, 0)];
         [copy endEncoding];
@@ -213,20 +244,22 @@ static Page *page_for(cef_client_t *client, Window *w, PageView *in, cef_rect_t 
     p->render.get_screen_point = get_screen_point; p->render.get_screen_info = get_screen_info;
     p->render.on_popup_show = on_popup_show; p->render.on_popup_size = on_popup_size; p->render.on_paint = on_paint; p->render.on_accelerated_paint = on_accelerated_paint;
     p->client = client; p->window = w;
+    p->windowHidden = w && (w->flags & W_HIDDEN);
     CALayer *l = [CALayer layer], *q = [CALayer layer];
     q.hidden = YES; [l addSublayer:q];
     l.contentsGravity = q.contentsGravity = kCAGravityResize;
     p->layer = CFBridgingRetain(l); p->popup = CFBridgingRetain(q);
     if (w) w->page = p;
     for (int i = 0; i < 128; i++) if (!pages[i]) { pages[i] = p; break; }
-    dispatch_async(dispatch_get_main_queue(), ^{ [screen.layer addSublayer:l]; place(p); });
+    dispatch_async(dispatch_get_main_queue(), ^{ if (p->client) { [screen.layer addSublayer:l]; place(p); } });
     return p;
 }
 static void view_changed(PageView *v, bool sized) {
     Page *p = v.page;
-    if (!p || p->window) return;
+    if (!p || p->window || !p->client) return;
     if (sized && p->host) p->host->was_resized(p->host);
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (!p->client) return;
         if (placed(p)) [screen.layer insertSublayer:(__bridge CALayer *)p->layer atIndex:v.behind ? 0 : (unsigned)screen.layer.sublayers.count];
         place(p);
     });
@@ -246,6 +279,7 @@ static void view_changed(PageView *v, bool sized) {
 - (void)removeFromSuperview { self.superview = nil; view_changed(self, false); }
 - (void)addSubview:(PageView *)v { [self addSubview:v positioned:1 relativeTo:nil]; }
 - (void)addSubview:(PageView *)v positioned:(NSInteger)where relativeTo:(id)other {
+    if (v.page && !v.page->client) return;
     v.superview = self; v.behind = where < 0;
     probe_log("page view %p: %s", v, where < 0 ? "to the back" : "to the front");
     view_changed(v, false);
@@ -264,6 +298,7 @@ static void view_changed(PageView *v, bool sized) {
 static void window_changed(Window *w, int what) {
     Page *p = w->page;
     if (!p) return;
+    if (what == WINDOW_SHOWN || what == WINDOW_HIDDEN) p->windowHidden = what == WINDOW_HIDDEN;
     if (p->host && what == WINDOW_SIZED) p->host->was_resized(p->host);
     if (p->host && (what == WINDOW_SHOWN || what == WINDOW_HIDDEN)) p->host->was_hidden(p->host, what == WINDOW_HIDDEN);
     if (p->host && (what == WINDOW_SHOWN || what == WINDOW_RAISED)) p->host->set_focus(p->host, 1);
@@ -691,8 +726,10 @@ void cef_host_compose(int state) {
 void cef_host_fit(void) {
     CGSize s = screen.superview.bounds.size;
     CGFloat k = MIN(s.width / page_wide, s.height / page_tall);
-    screen.transform = CGAffineTransformMakeScale(k, k);
-    screen.center = CGPointMake(s.width / 2, s.height / 2);
+    CGAffineTransform scale = CGAffineTransformMakeScale(k, k);
+    CGPoint center = CGPointMake(s.width / 2, s.height / 2);
+    if (!CGAffineTransformEqualToTransform(screen.transform, scale)) screen.transform = scale;
+    if (!CGPointEqualToPoint(screen.center, center)) screen.center = center;
 }
 void cef_host_start(void) {
     void *shim = dlopen([own_folder() stringByAppendingPathComponent:@"libMacShim.dylib"].fileSystemRepresentation, RTLD_NOW);

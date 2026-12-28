@@ -13,10 +13,13 @@ for await (const name of root.keys()) if (name.startsWith(`${p}-`)) await root.r
 const flags = shelfFlags(), modules = shelf(flags);
 window.start = thread => {
     const w = new Worker("thread.mjs", { type: "module" });
+    // The native thread slot can be reused before this worker posts "over".
+    // Track module ownership by the worker lifetime, independent of the slot.
+    const owner = {};
     w.onmessage = ({ data }) => {
-        if (data !== "over") return modules.message(thread, data, answer => w.postMessage(answer));
+        if (data !== "over") return modules.message(owner, data, answer => w.postMessage(answer));
         w.terminate();
-        modules.over(thread);
+        modules.over(owner);
     };
     w.onerror = e => log(`thread ${thread}: ${e.message} ${e.filename}:${e.lineno}`);
     w.postMessage({ p, thread, memory, helpers, bells, flags });

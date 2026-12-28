@@ -432,7 +432,8 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
     [self add:card(games) space:12];
 
     [self add:[self title:@"On-screen controls"] space:8];
-    [self add:card(@[row(nil, @"Size", nil, pick(@"controlsSize", @[@"Small", @"Medium", @"Large"], @[@.85, @1, @1.15])),
+    [self add:card(@[row(nil, @"Position", nil, pick(@"controlsInset", @[@"Default", @"Inset", @"Further in"], @[@0, @24, @48])),
+                     row(nil, @"Size", nil, pick(@"controlsSize", @[@"Small", @"Medium", @"Large"], @[@.85, @1, @1.15])),
                      row(nil, @"Visibility", nil, pick(@"controlsAlpha", @[@"Faint", @"Medium", @"Strong"], @[@.35, @.6, @.9])),
                      row(nil, @"Right trackpad instead of stick", nil, toggle(@"controlsTrackpad")), row(nil, @"Back buttons", nil, toggle(@"controlsBack")),
                      row(nil, @"Vibrate when touched", nil, toggle(@"controlsTap")), row(nil, @"Rumble", nil, toggle(@"controlsRumble"))]) space:12];
@@ -593,15 +594,20 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 @end
 
 @interface Shell : UIResponder <UIApplicationDelegate>
-@property(nonatomic) UIWindow *window;
 @end
 @implementation Shell
-- (BOOL)application:(UIApplication *)a didFinishLaunchingWithOptions:(NSDictionary *)o {
+@end
+
+@interface SetupScene : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic, strong) UIWindow *window;
+@end
+@implementation SetupScene
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    if (![scene isKindOfClass:UIWindowScene.class]) return;
     [SAVED registerDefaults:@{@"controlsInGames": @YES, @"controlsInSteam": @NO, @"controlsSize": @1, @"controlsAlpha": @.6, @"controlsTap": @YES, @"controlsRumble": @YES}];
-    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.rootViewController = [Setup new];
     [self.window makeKeyAndVisible];
-    return YES;
 }
 @end
 int main(int argc, char **argv) {

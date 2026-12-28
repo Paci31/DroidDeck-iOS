@@ -52,6 +52,8 @@ struct Native {
     uint32_t stream;
     std::vector<uint32_t> pending;
     bool beyond; // there is memory above kGuestUnits, which the web cannot have
+    static constexpr uint32_t kSlab = 64;
+    uint32_t idleScans = 0, lastTouched = 0;
     std::vector<std::unique_ptr<uint8_t[]>> slabs;
 
     void lock() { hooks.lock(true); }
@@ -62,7 +64,14 @@ struct Native {
     void unwatch(uint32_t unit) { hooks.protect(unit, false); }
     uint32_t mark() { return 0; } // protection takes effect at once
     uint32_t finished() { return 0; }
-    void told(uint32_t unit) { sent[unit] = true; }
+    // Called under the memory lock. Budget queries also run outside it.
+    std::atomic<uint32_t> sentUnits{};
+    void told(uint32_t unit) {
+        if (!sent[unit]) {
+            sent[unit] = true;
+            sentUnits.fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     uint8_t *into(uint32_t unit);
     void moved(uint32_t unit) { if (seconds[unit]) seconds[unit] = hooks.second(unit, seconds[unit]); single[unit] = false; }
     bool pinned(uint32_t unit) { return pins[unit] || shared[unit]; }

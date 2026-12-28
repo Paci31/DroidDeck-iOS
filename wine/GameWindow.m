@@ -134,10 +134,15 @@ static void right_up(int x, int y) { winios_pointer(x, y, 0x8011, 0); }
 - (void)drawCursor {
     static uint8_t image[WINIOS_CURSOR_MAX * WINIOS_CURSOR_MAX * 4];
     static unsigned drawn;
+    if (CACurrentMediaTime() - mouse_moved > 3) {
+        if (!self.cursor.hidden) self.cursor.hidden = YES;
+        return;
+    }
     struct winios_direct_cursor_state c, i = {0};
     winios_direct_cursor_get(&c);
-    self.cursor.hidden = !c.shown || !c.w || CACurrentMediaTime() - mouse_moved > 3;
-    if (self.cursor.hidden) return;
+    BOOL hidden = !c.shown || !c.w;
+    if (self.cursor.hidden != hidden) self.cursor.hidden = hidden;
+    if (hidden) return;
     if ((c.image_serial != drawn || !self.cursor.contents) && winios_direct_cursor_copy_image(image, sizeof image, &i)) {
         CGColorSpaceRef colors = CGColorSpaceCreateDeviceRGB();
         CGDataProviderRef data = CGDataProviderCreateWithCFData((__bridge CFDataRef)[NSData dataWithBytes:image length:i.w * i.h * 4]);
@@ -147,9 +152,12 @@ static void right_up(int x, int y) { winios_pointer(x, y, 0x8011, 0); }
         drawn = i.image_serial;
     }
     CGRect all = [self shows];
+    if (CGRectIsEmpty(all)) return;
     CGFloat sx = self.picture.bounds.size.width / all.size.width, sy = self.picture.bounds.size.height / all.size.height;
-    self.cursor.bounds = CGRectMake(0, 0, c.w * sx, c.h * sy);
-    self.cursor.position = CGPointMake((c.x - c.hot_x - all.origin.x) * sx, (c.y - c.hot_y - all.origin.y) * sy);
+    CGRect bounds = CGRectMake(0, 0, c.w * sx, c.h * sy);
+    CGPoint pos = CGPointMake((c.x - c.hot_x - all.origin.x) * sx, (c.y - c.hot_y - all.origin.y) * sy);
+    if (!CGRectEqualToRect(self.cursor.bounds, bounds)) self.cursor.bounds = bounds;
+    if (!CGPointEqualToPoint(self.cursor.position, pos)) self.cursor.position = pos;
 }
 - (void)touchesBegan:(NSSet *)t withEvent:(UIEvent *)e {
     self.right = e.buttonMask & UIEventButtonMaskSecondary;
@@ -239,8 +247,9 @@ static void game_window_compose(int now) {
 
 // What the player chose in Steam's menu for performance (app/Gamescope.m). Main thread only, as the rest.
 __attribute__((visibility("default"))) void gamescope_set(int fps, int filter, int scaler, int sharpness) {
+    bool layout = gamescope_wants.filter != filter || gamescope_wants.scaler != scaler;
     gamescope_wants = (GamescopeWants){fps, filter, scaler, sharpness};
-    [window.rootViewController.view setNeedsLayout];
+    if (layout) [window.rootViewController.view setNeedsLayout];
 }
 UIWindow *game_window(void) { return window; }  // for Windows' own dialogs, see changes.py
 void game_window_show(void) {

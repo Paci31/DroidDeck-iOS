@@ -119,6 +119,13 @@ static MTLPixelFormat plain(MTLPixelFormat f) {
     }
 }
 
+// A pixel-format view is needed only for the sRGB reinterpretation.
+static id<MTLTexture> filter_source(id<MTLTexture> texture) {
+    MTLPixelFormat format = plain(texture.pixelFormat);
+    if (!format) return nil;
+    return format == texture.pixelFormat ? texture : [texture newTextureViewWithPixelFormat:format];
+}
+
 @class GameLayer;
 // What the game gets in place of the display's own picture, when that is made from it by a filter
 @interface GameFrame : NSObject <CAMetalDrawable>
@@ -136,29 +143,56 @@ static MTLPixelFormat plain(MTLPixelFormat f) {
     id<MTLRenderPipelineState> _sgsr, _rcas, _ramped;
     uint16_t _ramp[256][4];
     int _serial;
-    MTLPixelFormat _made;
+    MTLPixelFormat _made, _failed;
+    __weak id<MTLDevice> _madeOn, _failedOn;
+    CFTimeInterval _retryAt;
 }
 - (void)setDrawableSize:(CGSize)s { _size = s; if (!_filtered) super.drawableSize = s; }
 - (CGSize)drawableSize { return _filtered ? _size : super.drawableSize; }
 - (void)setPixelFormat:(MTLPixelFormat)f { _format = f; if (!_filtered) super.pixelFormat = f; }
 - (MTLPixelFormat)pixelFormat { return _filtered ? _format : super.pixelFormat; }
 - (bool)make:(MTLPixelFormat)to {
-    if (_made == to) return _rcas != nil;
-    _made = to;
-    NSError *e = nil;
-    id<MTLLibrary> all = [self.device newLibraryWithSource:SHADERS options:nil error:&e];
-    MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
-    d.vertexFunction = [all newFunctionWithName:@"corner"];
-    d.colorAttachments[0].pixelFormat = to;
-    d.fragmentFunction = [all newFunctionWithName:@"sgsr"];
-    _sgsr = d.fragmentFunction ? [self.device newRenderPipelineStateWithDescriptor:d error:&e] : nil;
-    d.fragmentFunction = [all newFunctionWithName:@"rcas"];
-    _rcas = _sgsr ? [self.device newRenderPipelineStateWithDescriptor:d error:&e] : nil;
-    d.fragmentFunction = [all newFunctionWithName:@"bright"];
-    _ramped = _rcas ? [self.device newRenderPipelineStateWithDescriptor:d error:&e] : nil;
-    if (!_ramped) _rcas = nil;
-    if (!_rcas) fprintf(stderr, "gamescope: no filter: %s\n", e.description.UTF8String);
-    return _rcas != nil;
+    id<MTLDevice> device = self.device;
+    if (!device || !to) return false;
+    if (_made == to && _madeOn == device && _rcas) return true;
+    static id<MTLRenderPipelineState> scale, sharpen, gamma;
+    static id<MTLLibrary> library;
+    static MTLPixelFormat format;
+    @synchronized(GameLayer.class) {
+        if (format == to && scale.device == device) {
+            _sgsr = scale; _rcas = sharpen; _ramped = gamma;
+        } else @autoreleasepool {
+            // A persistent compiler failure should not stall every frame.
+            if (_failedOn == device && _failed == to && CACurrentMediaTime() < _retryAt) return false;
+            NSError *e = nil;
+            id<MTLLibrary> all = library.device == device ? library : [device newLibraryWithSource:SHADERS options:nil error:&e];
+            MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
+            d.vertexFunction = [all newFunctionWithName:@"corner"];
+            d.colorAttachments[0].pixelFormat = to;
+            NSString *names[] = {@"sgsr", @"rcas", @"bright"};
+            id<MTLRenderPipelineState> compiled[3];
+            for (int i = 0; i < 3; i++) {
+                d.fragmentFunction = [all newFunctionWithName:names[i]];
+                if (!d.vertexFunction || !d.fragmentFunction ||
+                    !(compiled[i] = [device newRenderPipelineStateWithDescriptor:d error:&e])) {
+                    _failedOn = device;
+                    _failed = to;
+                    _retryAt = CACurrentMediaTime() + 1;
+                    fprintf(stderr, "gamescope: no filter: %s\n", e.description.UTF8String ?: "missing filter function");
+                    return false;
+                }
+            }
+            // Keep the previous complete set valid until all three builds succeed.
+            library = all;
+            scale = _sgsr = compiled[0];
+            sharpen = _rcas = compiled[1];
+            gamma = _ramped = compiled[2];
+            format = to;
+        }
+        _failed = MTLPixelFormatInvalid;
+        _made = to; _madeOn = device;
+        return true;
+    }
 }
 - (bool)wants_ramp {
     float ramp[256][4];
@@ -232,12 +266,15 @@ static MTLPixelFormat plain(MTLPixelFormat f) {
     if (!_filtered) return nil;  // changed since: this one picture is left out
     id<CAMetalDrawable> to = [super nextDrawable];
     if (!to || plain(to.texture.pixelFormat) != to.texture.pixelFormat || ![self make:to.texture.pixelFormat]) return nil;
-    id<MTLTexture> from = [f.texture newTextureViewWithPixelFormat:plain(f.texture.pixelFormat)];
+    id<MTLTexture> from = filter_source(f.texture);
+    if (!from) return nil;
     if (!_scaled) [self draw:from to:to.texture with:_ramped in:commands];
     else {
         _larger = [self like:to.texture old:_larger as:to.texture.pixelFormat];
+        if (!_larger) return nil;
         if (_bright) {
             _brighter = [self like:from old:_brighter as:to.texture.pixelFormat];
+            if (!_brighter) return nil;
             [self draw:from to:_brighter with:_ramped in:commands];
             from = _brighter;
         }

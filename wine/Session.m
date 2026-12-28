@@ -331,18 +331,36 @@ static int close_files(void) {
     return n;
 }
 
-// Metal's objects, as far as DXMT owns them: how many references it has. A table with open addressing; a place once used keeps its object's address.
+// Metal's objects, as far as DXMT owns them: how many references it has. Linear probing, keeping only live addresses.
 enum { OBJECTS = 1 << 17 };
 static struct { void *object; int references; void (*end)(void *); } object[OBJECTS];  // end: for what is not an object of Metal's
 static os_unfair_lock objects_lock = OS_UNFAIR_LOCK_INIT;
 static int objects_used;
+static bool releasing;
+static uint32_t slot_for(void *o) { return ((uint64_t)o >> 4) * 0x9E3779B1u % OBJECTS; }
+// Close a hole without breaking lookups through a cluster, including wraparound.
+static void forget(uint32_t hole) {
+    for (uint32_t i = (hole + 1) % OBJECTS; object[i].object; i = (i + 1) % OBJECTS) {
+        uint32_t home = slot_for(object[i].object);
+        if ((hole + OBJECTS - home) % OBJECTS < (i + OBJECTS - home) % OBJECTS) {
+            object[hole] = object[i];
+            hole = i;
+        }
+    }
+    memset(&object[hole], 0, sizeof object[hole]);
+    objects_used--;
+}
 static void refer(void *o, int by, void (*end)(void *)) {
     if (!o) return;
-    uint32_t i = ((uint64_t)o >> 4) * 0x9E3779B1u % OBJECTS;
+    uint32_t i = slot_for(o);
     os_unfair_lock_lock(&objects_lock);
     while (object[i].object && object[i].object != o) i = (i + 1) % OBJECTS;
     if (!object[i].object && by > 0 && objects_used < OBJECTS * 3 / 4) { object[i].object = o; objects_used++; }
-    if (object[i].object && object[i].references + by >= 0) { object[i].references += by; object[i].end = end; }
+    if (object[i].object && object[i].references + by >= 0) {
+        object[i].references += by;
+        object[i].end = end;
+        if (!object[i].references && !releasing) forget(i);
+    }
     os_unfair_lock_unlock(&objects_lock);
 }
 void *metal_owned(void *o) { refer(o, 1, NULL); return o; }
@@ -350,6 +368,8 @@ void metal_released(void *o) { refer(o, -1, NULL); }
 void metal_made(void *o, void (*end)(void *)) { refer(o, 1, end); }
 void metal_ended(void *o) { refer(o, -1, NULL); }
 static int release_objects(void) {
+    // Destructors can themselves release objects. Do not move entries mid-sweep.
+    releasing = true;
     int n = 0, odd = 0;
     for (int i = 0; i < OBJECTS; i++) if (object[i].references && object[i].end) { object[i].end(object[i].object); object[i].references = 0; n++; }
     for (int i = 0; i < OBJECTS; i++) if (object[i].references) {
@@ -362,6 +382,7 @@ static int release_objects(void) {
     }
     memset(object, 0, sizeof object);
     objects_used = 0;
+    releasing = false;
     return n;
 }
 
@@ -598,7 +619,7 @@ extern unsigned long long winios_surface_present_count(void);
 __attribute__((visibility("default"))) uint64_t windows_pictures(void) { return madeira_frame_count() + winios_surface_present_count(); }
 bool session_begin(NSString *folder) {
     if (!started) {
-        pthread_key_create(&living, leaving);
+        if (pthread_key_create(&living, leaving)) return false;
         save_variables([folder stringByAppendingPathComponent:@"windows.state"]);
         started = true;
         size_t (*place)(uint64_t *) = dlsym(RTLD_DEFAULT, "fixed_place"), size = place ? place(&fixed) : 0;
@@ -610,10 +631,16 @@ bool session_begin(NSString *folder) {
     over = false; helpers = 0;
     memset(loops, 0, sizeof loops);
     files_before = open_files();
-    for (int i = 0; i < 3; i++) standard[i] = REAL(dup)(i);
     heap = malloc_create_zone(0, 0);
+    if (!heap) return false;
+    for (int i = 0; i < 3; i++) standard[i] = REAL(dup)(i);
     malloc_set_zone_name(heap, "Windows");
     return true;
+}
+// Before any Wine worker starts, only the backups and zone belong to us.
+void session_abort_start(void) {
+    for (int i = 0; i < 3; i++) if (standard[i] >= 0) REAL(close)(standard[i]);
+    drop_heap();
 }
 extern void thread_where(const char *what, unsigned id, mach_port_t port);  // Killed.m
 static void name_threads(const char *what) {
@@ -653,8 +680,9 @@ void session_end(void (*signals)(void)) {
     put_back_standard();
     if (left) { unclean = true; name_threads("did not end"); return; }
     ios_pool_end_session();
-    void (*pages)(void) = dlsym(RTLD_SELF, "fexwasm_stop");  // fexwasm/wine/host.mm
-    if (pages) pages();
+    bool (*pages)(void) = dlsym(RTLD_SELF, "fexwasm_stop");  // fexwasm/wine/host.mm
+    // A timed-out main queue block can still close channels and unmap memory.
+    if (pages && !pages()) { unclean = true; return; }
     int metal = vulkan_end();
     if (metal < 0) { unclean = true; note("windows: Vulkan shutdown incomplete"); return; }
     metal += release_objects();

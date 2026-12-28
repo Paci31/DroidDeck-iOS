@@ -4,13 +4,12 @@
 
 namespace fexwasm {
 uint8_t *Native::twin(uint32_t slot) {
-    constexpr uint32_t kSlab = 64;
     while (slabs.size() * kSlab <= slot) slabs.emplace_back(new uint8_t[kSlab * size_t(kUnit)]);
     return slabs[slot / kSlab].get() + (slot % kSlab) * size_t(kUnit);
 }
 uint8_t *Native::into(uint32_t unit) {
     if (state[unit] == Unknown && !hooks.ready(unit)) return nullptr;
-    sent[unit] = true; // the guest wrote there
+    told(unit); // the guest wrote there
     if (state[unit] == Known && !pinned(unit) && !seconds[unit] && !single[unit] && hooks.second) {
         single[unit] = !(seconds[unit] = hooks.second(unit, nullptr));
         if (seconds[unit]) {
@@ -31,6 +30,28 @@ uint8_t *Native::into(uint32_t unit) {
 uint32_t Native::fresh(uint8_t *out, uint32_t room, bool &more) {
     uint32_t length = 0;
     auto &all = *static_cast<Sync<Native> *>(this);
+    // Nothing holds a twin pointer across the sync lock. Only compact
+    // between complete scans, and bound the work to one slab.
+    const uint32_t live = all.used - all.freeCount;
+    if (!live && all.used) {
+        all.used = all.freeCount = all.next = 0;
+        idleScans = 0;
+    } else if (slabs.size() <= 1 || live > kSlab || lastTouched != all.work.touched ||
+               all.complete != all.scans - 1) {
+        idleScans = 0;
+    } else if (++idleScans == kQuiet) {
+        for (uint32_t src = live, dst = 0; src < all.used; ++src) {
+            if (all.slots[src].unit == kNoSlot) continue;
+            while (all.slots[dst].unit != kNoSlot) ++dst;
+            memcpy(twin(dst), twin(src), kUnit);
+            all.slots[dst] = all.slots[src];
+            all.slotOf[all.slots[dst].unit] = dst + 1;
+        }
+        all.used = live;
+        all.freeCount = all.next = idleScans = 0;
+        slabs.resize(1);
+    }
+    lastTouched = all.work.touched;
     while (!pending.empty()) {
         if (length + kMaxChunk > room) { more = true; break; }
         const uint32_t unit = pending.back();
@@ -43,7 +64,7 @@ uint32_t Native::fresh(uint8_t *out, uint32_t room, bool &more) {
         const uint8_t *from = pinned(unit) ? twin(all.slotOf[unit] - 1) : at(unit); // what later comparisons start from
         const auto *p = reinterpret_cast<const uint64_t *>(from);
         if (!sent[unit] && std::all_of(p, p + kUnit / 8, [](uint64_t v) { return !v; })) continue;
-        sent[unit] = true;
+        told(unit);
         length += all.whole(unit, from, out + length);
     }
     return length;
@@ -168,8 +189,7 @@ void Runtime::hold(uint32_t unit, uint32_t cost, bool on) {
 bool Runtime::holds(uint32_t unit) { std::lock_guard g(holding); return holders.contains(unit); }
 uint64_t Runtime::room() {
     if (asked++ % 64 == 0) {
-        uint64_t guest = 0;
-        for (bool s : sync.sent) guest += uint64_t(s) << kUnitBits;
+        const uint64_t guest = uint64_t(sync.sentUnits.load(std::memory_order_relaxed)) << kUnitBits;
         uint64_t now = most > guest ? most - guest : 0;
         if (spare) now = std::min(now, uint64_t(std::max<int64_t>(0, int64_t(compiled.load()) + spare())));
         left = std::max(now, most / 4);

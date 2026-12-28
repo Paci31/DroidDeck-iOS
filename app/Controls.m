@@ -205,6 +205,11 @@ static NSString *place(void) { return show_game && game_shown ? @"controlsInGame
 static bool keyboard;  // Steam's is open. It needs the room, and is for fingers.
 static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
 
+// Keep the player's input mode and per-screen visibility preferences.
+static void reset_layout(void) {
+    for (NSString *key in @[@"controlsInset", @"controlsSize", @"controlsAlpha"])
+        [SAVED removeObjectForKey:key];
+}
 @implementation ControlsView
 - (instancetype)initWithFrame:(CGRect)f {
     self = [super initWithFrame:f];
@@ -243,9 +248,11 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
         return a;
     };
     return [UIMenu menuWithTitle:@"On-screen controls" children:@[
+        [UIMenu menuWithTitle:@"Position" children:@[choice(@"Default", @"controlsInset", 0), choice(@"Inset", @"controlsInset", 24), choice(@"Further in", @"controlsInset", 48)]],
         [UIMenu menuWithTitle:@"Size" children:@[choice(@"Small", @"controlsSize", .85), choice(@"Medium", @"controlsSize", 1), choice(@"Large", @"controlsSize", 1.15)]],
         [UIMenu menuWithTitle:@"Visibility" children:@[choice(@"Faint", @"controlsAlpha", .35), choice(@"Medium", @"controlsAlpha", .6), choice(@"Strong", @"controlsAlpha", .9)]],
         option(@"Right trackpad instead of stick", @"controlsTrackpad"), option(@"Back buttons", @"controlsBack"), option(@"Vibrate when touched", @"controlsTap"), option(@"Rumble", @"controlsRumble"),
+        [UIAction actionWithTitle:@"Reset Layout" image:nil identifier:nil handler:^(UIAction *a) { reset_layout(); [self rebuild]; }],
         [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[option(@"Start Steam when the app opens", @"startAtOnce")]]]];
 }
 - (Control *)add:(Kind)kind title:(NSString *)title low:(uint32_t)low high:(uint32_t)high at:(CGPoint)at size:(CGSize)size {
@@ -297,6 +304,14 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
     UIEdgeInsets edge = self.safeAreaInsets;
     CGFloat side = MAX(MAX(edge.left, edge.right) - 24, 10), k = [SAVED floatForKey:@"controlsSize"] * MIN(all.height / 430, 1.4), W = all.width, H = all.height;
     if (shown()) {
+        // Limit both clusters by the available width, including near-square windows.
+        k = MIN(k, MAX(0, W / 2 - side) / 318);
+        // Leave the four middle buttons clear of both 200-point thumb clusters.
+        CGFloat inset = [SAVED floatForKey:@"controlsInset"];
+        if (inset > 0) {
+            CGFloat requested = MAX(edge.left, edge.right) + MIN(inset, 48) * k;
+            side = MAX(side, MIN(requested, W / 2 - 318 * k));
+        }
         CGPoint (^left)(CGFloat, CGFloat) = ^(CGFloat x, CGFloat y) { return CGPointMake(side + x * k, H - y * k); };
         CGPoint (^right)(CGFloat, CGFloat) = ^(CGFloat x, CGFloat y) { return CGPointMake(W - side - x * k, H - y * k); };
         CGSize shoulder = {74 * k, 36 * k}, round = {50 * k, 50 * k}, small = {46 * k, 28 * k}, big = {116 * k, 116 * k};
@@ -310,10 +325,14 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
         [self add:BUTTON title:@"B" low:PAD_B high:0 at:right(x - d, y) size:round];
         [self add:BUTTON title:@"X" low:PAD_X high:0 at:right(x + d, y) size:round];
         [self add:BUTTON title:@"Y" low:PAD_Y high:0 at:right(x, y + d) size:round];
-        [self add:BUTTON title:@"L2" low:PAD_L2 high:0 at:left(42, 395) size:shoulder];
-        [self add:BUTTON title:@"L1" low:PAD_L1 high:0 at:left(42, 340) size:shoulder];
-        [self add:BUTTON title:@"R2" low:PAD_R2 high:0 at:right(42, 395) size:shoulder];
-        [self add:BUTTON title:@"R1" low:PAD_R1 high:0 at:right(42, 340) size:shoulder];
+        // Large controls can put the entire top row outside a landscape window.
+        // Keep both rows above the face buttons without shrinking the sticks.
+        CGFloat top = MAX(edge.top + shoulder.height / 2, H - 395 * k);
+        CGFloat bottom = MAX(top + shoulder.height + 2, H - 340 * k);
+        [self add:BUTTON title:@"L2" low:PAD_L2 high:0 at:CGPointMake(side + 42 * k, top) size:shoulder];
+        [self add:BUTTON title:@"L1" low:PAD_L1 high:0 at:CGPointMake(side + 42 * k, bottom) size:shoulder];
+        [self add:BUTTON title:@"R2" low:PAD_R2 high:0 at:CGPointMake(W - side - 42 * k, top) size:shoulder];
+        [self add:BUTTON title:@"R1" low:PAD_R1 high:0 at:CGPointMake(W - side - 42 * k, bottom) size:shoulder];
         [self add:BUTTON title:@"⧉" low:PAD_VIEW high:0 at:CGPointMake(W / 2 - 92 * k, H - 24 * k) size:small];
         [self add:BUTTON title:@"STEAM" low:PAD_STEAM high:0 at:CGPointMake(W / 2 - 27 * k, H - 24 * k) size:CGSizeMake(66 * k, 28 * k)];
         [self add:BUTTON title:@"•••" low:0 high:PAD_HIGH_QUICK at:CGPointMake(W / 2 + 37 * k, H - 24 * k) size:small];

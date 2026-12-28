@@ -219,7 +219,14 @@ __attribute__((visibility("default"))) bool windows_start(const char *files, con
     remember();
     extern volatile int stop_programs_wanted;  // changes.py
     stop_programs_wanted = 0;
-    if (!code_pool()) { restore(); return false; }
+    char *place = strdup(prefix);
+    if (!place || !code_pool()) {
+        extern void session_abort_start(void);
+        free(place);
+        restore();
+        session_abort_start();
+        return false;
+    }
     NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0];
     unlink([documents stringByAppendingPathComponent:@"madeira-log.txt"].fileSystemRepresentation);  // one game at a time
     steam = client;
@@ -251,7 +258,6 @@ __attribute__((visibility("default"))) bool windows_start(const char *files, con
     if (arguments && *arguments) setenv("MADEIRA_ARGS", arguments, 1); else unsetenv("MADEIRA_ARGS");
     if (start_in && *start_in) setenv("MADEIRA_WORKDIR", start_in, 1); else unsetenv("MADEIRA_WORKDIR");
     [NSFileManager.defaultManager createDirectoryAtPath:@(prefix) withIntermediateDirectories:YES attributes:nil error:nil];
-    char *place = strdup(prefix);
     if (!getenv("MADEIRA_SCREEN_W")) { setenv("MADEIRA_SCREEN_W", "1280", 1); setenv("MADEIRA_SCREEN_H", "720", 1); }
     // Windows tells the app about the screen's size only when a program changes it, and the last program may have.
     void winios_display_mode_changed(int, int);
