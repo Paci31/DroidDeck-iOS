@@ -95,7 +95,7 @@ export function later(tables, shared, thread, bytes, words, say) {
                 const m = maps.get(name);
                 // What such a map shows is undefined, and only the parts that the program names go to the buffer.
                 if (m && !m.open && m.offset === offset && length <= m.length) {
-                    m.open = { target, offset, access };
+                    m.open = { access };
                     words[a + 5] = m.address;
                     return DONE;
                 }
@@ -104,14 +104,15 @@ export function later(tables, shared, thread, bytes, words, say) {
                 return false;
             }
             case Flush: {
-                const m = maps.get(buffer(words[a + 1]));
+                // The same buffer can be flushed through another binding.
+                const target = words[a + 1], m = maps.get(buffer(target));
                 if (!m?.open) return size ? SENT : false;
                 const length = words[a + 3], from = m.address + words[a + 2];
                 for (let done = 0; done < length;) {
                     const part = Math.min(length - done, LENGTH / 2);
                     if (!add(WRITE, 24, a, part)) { drain(); continue; }
                     const at = queued - (part + 7 & ~7);
-                    callWords.set([m.open.target, m.offset + words[a + 2] + done, part, m.open.access], (at >>> 2) - 6);
+                    callWords.set([target, m.offset + words[a + 2] + done, part, m.open.access], (at >>> 2) - 6);
                     calls.set(bytes.subarray(from + done, from + done + part), at);
                     done += part;
                 }
