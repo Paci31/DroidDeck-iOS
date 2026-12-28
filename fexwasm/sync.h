@@ -2,6 +2,9 @@
 #pragma once
 #include <cstdint>
 #include <cstring>
+#ifdef __wasm_simd128__
+#include <wasm_simd128.h>
+#endif
 
 namespace fexwasm {
 constexpr uint32_t kUnitBits = 14, kUnit = 1u << kUnitBits, kUnits = 1u << (32 - kUnitBits);
@@ -137,8 +140,12 @@ template <class Side> struct Sync : Side {
             if (!(any[0] | any[1])) continue;
             for (uint32_t j = i; j < i + 64; j += 16) {
                 const V16 v = *(const V16 *)(now + j), t = *(const V16 *)(twin + j);
+#ifdef __wasm_simd128__
+                const uint32_t mask = wasm_i8x16_bitmask(wasm_i8x16_ne((v128_t)v, (v128_t)t));
+#else
                 uint32_t mask = 0;
                 for (int b = 0; b < 16; b++) mask |= uint32_t(v[b] != t[b]) << b;
+#endif
                 if (!mask) continue;
                 table[n] = {uint16_t(j / 16), uint16_t(mask)};
                 *(V16 *)(data + n++ * 16) = v;
