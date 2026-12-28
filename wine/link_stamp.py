@@ -42,6 +42,6 @@ if __name__ == "__main__":
     if len(sys.argv) == 1:
         print(key)
     elif sys.argv[1:] == [key]:
-        stamp.write_text(receipt(key, read()))
+        stamp.write_bytes(receipt(key, read()).encode())
     else:
         raise SystemExit("Windows sources changed during link. Run bash wine/make.sh link again.")
