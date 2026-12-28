@@ -5,6 +5,7 @@
 #include <dlfcn.h>
 #include <mach/mach.h>
 #include <execinfo.h>
+#include <mach-o/getsect.h>
 #include <fcntl.h>
 #include <os/proc.h>
 #include <signal.h>
@@ -136,7 +137,45 @@ EX const char *SteamBootstrapper_GetBaseUserDir(void) { return steam_dir.fileSys
 EX const char *SteamBootstrapper_GetLoggingDir(void) {
     static char *p; if (!p) p = strdup([steam_dir stringByAppendingString:@"/logs"].fileSystemRepresentation); return p;
 }
-EX bool SteamBootstrapper_GetForwardedCommandLine(void *run, void *ctx) { return false; }
+// Steam's interface keeps its own copy of whether the client is offline. After Go Online nothing here made it look again until a restart, so this does.
+// Its routine for that is found by its code, not its address: an update of Steam that changes it leaves Steam as it is.
+static struct { void (*look_again)(uint8_t *); void **(*engine)(void); uint8_t *state; uint32_t copy; } offline;
+static const uint32_t *branch_to(const uint32_t *at) { return at + ((int32_t)(*at << 6) >> 6); }
+static void find_offline(const void *inside_steamui) {
+    Dl_info info; unsigned long size = 0;
+    if (!dladdr(inside_steamui, &info)) return;
+    const uint32_t *code = (const uint32_t *)getsectiondata(info.dli_fbase, "__TEXT", "__text", &size), *end = code + size / 4, *found = NULL;
+    // Saves registers, keeps its argument, asks the engine (the method at 0x88), stores the answer in the argument's copy and goes on to tell the interface.
+    static const uint32_t shape[] = {0xa9be4ff4, 0xa9017bfd, 0x910043fd, 0xaa0003f3, 0, 0xf9400008, 0xf9404508, 0xd63f0100, 0, 0xa9417bfd, 0xa8c24ff4};
+    for (const uint32_t *p = code; p + 12 < end; p++) {
+        int i = 0;
+        while (i < 11 && (!shape[i] || p[i] == shape[i])) i++;
+        if (i < 11 || p[4] >> 26 != 0x25 || (p[8] & 0xffc003ff) != 0x39000260) continue;
+        if (found) return;
+        found = p;
+    }
+    if (!found) return;
+    for (const uint32_t *p = code + 2; p < end; p++) {  // a caller shows where the object is: adrp x0, add x0, bl
+        if (*p >> 26 != 0x25 || branch_to(p) != found || (p[-2] & 0x9f00001f) != 0x90000000 || (p[-1] & 0xffc003ff) != 0x91000000) continue;
+        int64_t pages = (int32_t)(((p[-2] >> 5 & 0x7ffff) << 2 | (p[-2] >> 29 & 3)) << 11) >> 11;
+        offline.state = (uint8_t *)(((uintptr_t)(p - 2) & ~0xfffUL) + pages * 0x1000 + (p[-1] >> 10 & 0xfff));
+        offline.copy = found[8] >> 10 & 0xfff;
+        offline.engine = (void **(*)(void))branch_to(found + 4);
+        offline.look_again = (void (*)(uint8_t *))found;
+        return;
+    }
+}
+// Steam asks this from its main loop.
+EX bool SteamBootstrapper_GetForwardedCommandLine(void *run, void *ctx) {
+    if (offline.look_again && offline.state[offline.copy]) {
+        void **engine = offline.engine();
+        if (engine && !((bool (*)(void *))(*(void ***)engine)[0x88 / 8])(engine)) {
+            offline.look_again(offline.state);
+            probe_log("Steam went online; its interface was told");
+        }
+    }
+    return false;
+}
 EX void SteamBootstrapper_SetCommandLineToRunOnExit(const char *c) {}
 
 // Valve's Proton for ARM, which Steam downloads like any tool. Valve lists it for its Linux client on ARM (app 3043620); a Mac client does not read that
@@ -316,7 +355,8 @@ static void run(void) {
     int argc = 0;
     for (NSString *s in args) if (argc < 63) argv[argc++] = strdup(s.UTF8String);
     say(@"Starting Steam");
-    probe_log("starting steamui %p", start);
+    find_offline((const void *)start);
+    probe_log("starting steamui %p, offline state %s", start, offline.look_again ? "found" : "not found");
     int r = start(argc, argv, NULL);
     probe_log("steamui ended with %d", r);
     say(@"Steam stopped");
