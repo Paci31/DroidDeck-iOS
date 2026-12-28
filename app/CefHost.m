@@ -197,6 +197,7 @@ static void CEF_CALLBACK on_accelerated_paint(cef_render_handler_t *h, cef_brows
         static id<MTLCommandQueue> queue;
         if (!queue) queue = [MTLCreateSystemDefaultDevice() newCommandQueue];
         CAMetalLayer *to = (__bridge CAMetalLayer *)p->metal[type == PET_POPUP];
+        bool changed = !to;
         if (!to) {
             to = [CAMetalLayer layer];
             to.device = queue.device; to.framebufferOnly = NO; to.opaque = NO; to.pixelFormat = MTLPixelFormatBGRA8Unorm;
@@ -205,7 +206,9 @@ static void CEF_CALLBACK on_accelerated_paint(cef_render_handler_t *h, cef_brows
             CALayer *in = (__bridge CALayer *)(type == PET_POPUP ? p->popup : p->layer);
             dispatch_async(dispatch_get_main_queue(), ^{ [in insertSublayer:to atIndex:0]; place(p); });
         }
-        if (to.drawableSize.width != w || to.drawableSize.height != height) to.drawableSize = CGSizeMake(w, height);
+        if (to.drawableSize.width != w || to.drawableSize.height != height) { to.drawableSize = CGSizeMake(w, height); changed = true; }
+        // This thread has no run loop, which would send the layer's new size on to the screen. Without this the Steam menu stayed empty.
+        if (changed) [CATransaction flush];
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:w height:height mipmapped:NO];
         id<MTLTexture> picture = [queue.device newTextureWithDescriptor:d iosurface:from plane:0];
         id<CAMetalDrawable> next = picture ? [to nextDrawable] : nil;
