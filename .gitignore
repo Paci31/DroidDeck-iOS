@@ -11,6 +11,8 @@
 !/app/
 !/docs/
 !/wine/
+!/fexwasm/
+/fexwasm/wine/out/
 !/tools/
 !/unlock/
 /wine/out/

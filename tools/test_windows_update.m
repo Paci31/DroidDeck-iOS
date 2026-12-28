@@ -26,7 +26,7 @@ static NSArray *folders(NSSearchPathDirectory d, NSSearchPathDomainMask mask, BO
 }
 @end
 static int __attribute__((unused)) commit(const char *a, const char *b, unsigned flags) {
-    if ([scenario isEqual:@"commit-error"]) { errno = EIO; return -1; }
+    if ([scenario isEqual:@"commit-error"] || [scenario isEqual:@"prepared-error"]) { errno = EIO; return -1; }
     return renamex_np(a,b,flags);
 }
 static int move_zip(const char *a, const char *b) {
@@ -71,7 +71,7 @@ int main(void) { @autoreleasepool {
     NSData *incomplete = [[NSData alloc] initWithBase64EncodedString:@"UEsDBBQAAAAAAAAAIQDuQOUFBwAAAAcAAAAXAAAAbGVnYWN5Y29tcGF0L3NhbXBsZS50eHRmaXh0dXJlUEsBAhQDFAAAAAAAAAAhAO5A5QUHAAAABwAAABcAAAAAAAAAAAAAAIABAAAAAGxlZ2FjeWNvbXBhdC9zYW1wbGUudHh0UEsFBgAAAAABAAEARQAAADwAAAAAAA==" options:0];
     NSData *good = [[NSData alloc] initWithBase64EncodedString:@"UEsDBBQAAAAAAAAAIQDuQOUFBwAAAAcAAAAQAAAAbGlid2luZG93cy5keWxpYmZpeHR1cmVQSwMEFAAAAAAAAAAhAO5A5QUHAAAABwAAAA0AAAB3aW5kb3dzLnN0YXRlZml4dHVyZVBLAQIUAxQAAAAAAAAAIQDuQOUFBwAAAAcAAAAQAAAAAAAAAAAAAACAAQAAAABsaWJ3aW5kb3dzLmR5bGliUEsBAhQDFAAAAAAAAAAhAO5A5QUHAAAABwAAAA0AAAAAAAAAAAAAAIABNQAAAHdpbmRvd3Muc3RhdGVQSwUGAAAAAAIAAgB5AAAAZwAAAAAA" options:0];
     int failed=0;
-    NSArray *cases=@[@"first",@"replace",@"commit-error",@"wrong-size",@"wrong-hash",@"stale-zip",@"http",@"malformed",@"staging",@"incomplete"];
+    NSArray *cases=@[@"first",@"replace",@"commit-error",@"wrong-size",@"wrong-hash",@"stale-zip",@"http",@"malformed",@"staging",@"incomplete",@"prepared",@"prepared-error"];
     for (NSString *name in cases) @autoreleasepool {
         scenario=name;
         requests=0;
@@ -83,6 +83,13 @@ int main(void) { @autoreleasepool {
         BOOL first=[name isEqual:@"first"];
         if (!first && (![FM createDirectoryAtPath:live withIntermediateDirectories:NO attributes:nil error:nil] ||
                        ![good writeToFile:old atomically:YES])) abort();
+        BOOL personal=[name hasPrefix:@"prepared"];
+        NSString *personalFile=[live stringByAppendingPathComponent:@"aarch64-windows/code.dylib"];
+        if (personal) {
+            if (![FM createDirectoryAtPath:personalFile.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil] ||
+                ![good writeToFile:personalFile atomically:YES]) abort();
+            live=[root stringByAppendingPathComponent:@"windows-classic"];
+        }
         zipData=[name isEqual:@"malformed"] ? [@"invalid" dataUsingEncoding:NSUTF8StringEncoding] : good;
         if ([name isEqual:@"incomplete"]) zipData=incomplete;
         if ([name isEqual:@"stale-zip"] && ![good writeToFile:[live stringByAppendingPathExtension:@"zip"] atomically:YES]) abort();
@@ -92,12 +99,17 @@ int main(void) { @autoreleasepool {
                                  @"size":@(zipData.length+[name isEqual:@"wrong-size"])};
         if (![[NSJSONSerialization dataWithJSONObject:manifest options:0 error:nil] writeToFile:[root stringByAppendingPathComponent:@"pack.json"] atomically:YES]) abort();
         BOOL ok=windows_download(^(double part){});
-        BOOL success=first || [name isEqual:@"replace"] || [name isEqual:@"staging"];
+        BOOL success=first || [name isEqual:@"replace"] || [name isEqual:@"staging"] || [name isEqual:@"prepared"];
         BOOL previous=[[NSData dataWithContentsOfFile:old] isEqual:good];
         BOOL payload=[FM fileExistsAtPath:[live stringByAppendingPathComponent:@"libwindows.dylib"]];
-        BOOL pass=ok==success && windows_here()==success && previous==!success && payload==success && requests==1 &&
+        BOOL pass=ok==success && windows_here()==success && previous==(personal || !success) && payload==success && requests==1 &&
             ![FM fileExistsAtPath:[live stringByAppendingString:@".new"]] && ![FM fileExistsAtPath:[live stringByAppendingString:@".zip"]];
-        if (success && ok) {
+        if (personal) {
+            BOOL kept=[[NSData dataWithContentsOfFile:personalFile] isEqual:good];
+            printf("personalKept=%d selectedClassic=%d\n",kept,[windows_folder() isEqual:live]);
+            pass &= kept && [windows_folder() isEqual:live];
+        }
+        if (success && ok && payload) {
             NSString *loader=[live stringByAppendingPathComponent:@"libwindows.dylib"];
             NSString *state=[live stringByAppendingPathComponent:@"windows.state"];
             if (first) {

@@ -38,6 +38,10 @@ bool valve_here(void) { return false; }
 bool windows_here(void) { return false; }
 bool windows_download(Tell cb) { abort(); }
 bool valve_download(Tell cb) { abort(); }
+bool valve_pinned_here(void) { return false; }
+bool valve_download_pinned(Tell cb) { abort(); }
+NSString *valve_local(NSString *s, bool prepare) { abort(); }
+NSString *shell_signed_start(UIWindow *w, NSString *s, bool prepare) { abort(); }
 void valve_forget(void) { abort(); }
 NSString *valve_use(NSString *s) { abort(); }
 NSString *shell_start(UIWindow *w, NSString *s) { abort(); }

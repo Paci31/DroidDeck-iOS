@@ -24,15 +24,15 @@ extern void *shell_view(const char *path, size_t *size, bool *known);
 extern NSString *valve_for_windows(void);
 
 static void *lib;
-static NSString *windows_folder(void) {
-    return [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"windows"];
-}
-// prefix: folder with drive_c. program: a Windows path or the name of one of Wine's own programs.
+extern bool shell_signed(void);
+#import "WindowsFolder.h"
+static NSString *windows_folder(void) { return shell_signed() ? personal_windows() : classic_windows(); }
 static bool load(void) {
     if (lib) return true;
+    if (shell_signed() && !prepared_windows()) return false;
     NSString *path = [windows_folder() stringByAppendingPathComponent:@"libwindows.dylib"];
     CFTimeInterval began = CFAbsoluteTimeGetCurrent();
-    shell_view(path.fileSystemRepresentation, NULL, NULL);
+    if (!shell_signed()) shell_view(path.fileSystemRepresentation, NULL, NULL);
     lib = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
     probe_log("windows: library %s in %.0f ms%s%s", lib ? "loaded" : "FAILED", (CFAbsoluteTimeGetCurrent() - began) * 1000, lib ? "" : ": ", lib ? "" : dlerror());
     return lib;
@@ -61,6 +61,7 @@ static NSString *put_together(NSString *proton) {
     for (NSString *n in [fm contentsOfDirectoryAtPath:own error:nil]) {
         NSString *from = [own stringByAppendingPathComponent:n], *here = [to stringByAppendingPathComponent:n];
         if (![n hasSuffix:@"-windows"]) { [fm createSymbolicLinkAtPath:here withDestinationPath:from error:nil]; continue; }
+        if (shell_signed() && [n hasPrefix:@"arm64ec"]) continue;  // nothing in there is signed, and the helper programs are here for ARM64 too
         [fm createDirectoryAtPath:here withIntermediateDirectories:YES attributes:nil error:nil];
         NSSet *mine = [NSSet setWithArray:[fm contentsOfDirectoryAtPath:from error:nil]];
         NSString *direct3d12 = [files stringByAppendingPathComponent:[n hasPrefix:@"i386"] ? @"lib/wine/vkd3d-proton/i386-windows" : @"lib/wine/vkd3d-proton/aarch64-windows"];
@@ -68,6 +69,7 @@ static NSString *put_together(NSString *proton) {
         for (NSString *f in mine) ours += !symlink([from stringByAppendingPathComponent:f].fileSystemRepresentation, [here stringByAppendingPathComponent:f].fileSystemRepresentation);
         // Each file of Valve's holds the code for ARM programs and that for x64 ones. Those for 32-bit programs are apart.
         NSString *valves = [files stringByAppendingPathComponent:[n hasPrefix:@"i386"] ? @"lib/wine/i386-windows" : @"lib/wine/aarch64-windows"];
+        if (shell_signed() && ![n hasPrefix:@"i386"]) valves = [own stringByAppendingPathComponent:@"prepared/lib/wine/aarch64-windows"];  // the same with their code signed
         for (NSString *f in [fm contentsOfDirectoryAtPath:valves error:nil])
             if (![mine containsObject:f] && ![without containsObject:f]) valve += !symlink([valves stringByAppendingPathComponent:f].fileSystemRepresentation, [here stringByAppendingPathComponent:f].fileSystemRepresentation);
     }
@@ -218,7 +220,7 @@ static void test_ended(int code) {
 }
 // Development only: Documents/windows.txt runs one program without Steam. Its lines are the program, its arguments, the folder to start in and variables.
 bool game_test(void) {
-    NSString *documents = windows_folder().stringByDeletingLastPathComponent;
+    NSString *documents = windows_documents();
     NSError *error = nil;
     NSString *text = [NSString stringWithContentsOfFile:[documents stringByAppendingPathComponent:@"windows.txt"] encoding:NSUTF8StringEncoding error:&error];
     if (!text && [error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadNoSuchFileError) return false;
@@ -278,11 +280,11 @@ static void *steamclient;
 static struct { uint32_t stand_in, *at[16]; int count; } app_number = {1979837161}, process_number = {1979837163};
 static bool loading;
 __attribute__((visibility("default"))) pid_t game_stand_in(void) { return loading ? (pid_t)process_number.stand_in : getpid(); }
-static void find_numbers(const char *library) {
+static void find_numbers(const char *library, const char *bundled) {
     const struct mach_header_64 *h = NULL;
     for (uint32_t i = 0; !h && i < _dyld_image_count(); i++) {
         const char *name = strrchr(_dyld_get_image_name(i), '/');
-        if (name && strstr(_dyld_get_image_name(i), "/clones/Game/") && !strcmp(name + 1, library)) h = (void *)_dyld_get_image_header(i);
+        if (name && !strcmp(name + 1, shell_signed() ? bundled : library) && strstr(_dyld_get_image_name(i), shell_signed() ? "/Frameworks/" : "/clones/Game/")) h = (void *)_dyld_get_image_header(i);
     }
     for (int s = 0; h && s < 2; s++) {
         unsigned long size = 0;
@@ -301,7 +303,9 @@ static void load_steam(void) {
     if ((steamclient = valve_load("gameclient.dylib"))) create_interface = dlsym(steamclient, "CreateInterface");
     loading = false;
     unsetenv("SteamAppId");
-    for (int i = 0; i < 3; i++) find_numbers((const char *[]){"steamclient.dylib", "libtier0_s.dylib", "libvstdlib_s.dylib"}[i]);
+    find_numbers("steamclient.dylib", "gameclient.dylib");
+    find_numbers("libtier0_s.dylib", "libgtier0.dylib");
+    find_numbers("libvstdlib_s.dylib", "libgvstdlib.dylib");
     probe_log("game: Steam's library keeps the game's number in %d places, the process's in %d", app_number.count, process_number.count);
 }
 static void set_numbers(uint32_t app, uint32_t process) {
@@ -310,6 +314,7 @@ static void set_numbers(uint32_t app, uint32_t process) {
 }
 // What a game needs is loaded when Steam starts, while a debugger is there to approve code (App.m).
 void game_prepare(void) {
+    if (shell_signed() && !prepared_windows()) return;
     // Steam has the install scripts of Windows games run by a program of its own from this folder, and writes what it is to do beside it.
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *legacy = valve_for_windows(), *to = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"home/Steam/legacycompat"];
@@ -400,6 +405,7 @@ static bool has_32bit(NSString *game) {
     }
     return false;
 }
+static void tell(NSString *title, NSString *message, NSString *button, void (^action)(void));
 static bool run(char *const argv[], char *const env[], const char *folder, void (*over)(int code)) {
     int n = 0;
     while (argv[n]) n++;
@@ -426,8 +432,13 @@ static bool run(char *const argv[], char *const env[], const char *folder, void 
     NSString *prefix = [data ? @(data) : [NSString stringWithFormat:@"%@/steamapps/compatdata/%s", library, id] stringByAppendingPathComponent:@"pfx"];
     NSString *steam = [prefix stringByAppendingPathComponent:@"drive_c/Program Files (x86)/Steam"], *apps = [steam stringByAppendingPathComponent:@"steamapps"];
     make_prefix(@(argv[0]), prefix, library);
-    if (evaluator && ran_before([NSString stringWithFormat:@"%@/legacycompat/evaluatorscript_%s.vdf", library, id], prefix)) {
-        probe_log("game: its install script has run already");
+    // Without the unlock only 32-bit programs run (fexwasm), and the one for install scripts is not. Steam asks for it again at the next start.
+    if (shell_signed() && !evaluator && !link && !is_32bit(program)) {
+        tell(@"This game needs the unlock", @"Steam runs without JIT now, and 64-bit Windows games can't run that way yet. Close DroidDeck, open it again and start Steam with JIT.", nil, nil);
+        return false;
+    }
+    if (evaluator && (shell_signed() || ran_before([NSString stringWithFormat:@"%@/legacycompat/evaluatorscript_%s.vdf", library, id], prefix))) {
+        probe_log("game: its install script %s", shell_signed() ? "is left out" : "has run already");
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ over(0); });
         return true;
     }
