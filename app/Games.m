@@ -206,6 +206,8 @@ static char *const *with_settings(NSString *script, char *const env[], NSMutable
     // Bully's streaming thread must not be done with a read at once, or the game can wait for it for ever on its loading screen.
     const char *app = value(env, "SteamAppId");
     if (app && !strcmp(app, "12200") && !value(env, "WINE_SIMULATE_ASYNC_READ")) settings[@"WINE_SIMULATE_ASYNC_READ"] = @"1";
+    // .NET takes 256 GB of addresses for its memory at start, which an iPhone does not have: without a limit no .NET game from 7 on starts (Slay the Spire 2). A choice in the launch options stays.
+    if (!value(env, "DOTNET_GCRegionRange")) settings[@"DOTNET_GCRegionRange"] = @"80000000";
     int w, h;
     if (gamescope_size(value(env, "SteamAppId"), &w, &h)) { settings[@"MADEIRA_SCREEN_W"] = @(w).stringValue; settings[@"MADEIRA_SCREEN_H"] = @(h).stringValue; }
     for (NSString *m in more) [arguments appendFormat:@" %@", m];
