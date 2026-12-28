@@ -105,6 +105,9 @@ bash wine/make.sh setup headers libs server ntdll win32u dlls llvm dxmt mesa vul
 bash wine/make.sh pack
 ```
 
+A personal build can also start Steam and some 32-bit Windows games without the unlock. That is highly experimental, see
+[Steam without a JIT unlock](docs/signed-steam.md).
+
 ## Working on it
 
 With an iPhone on USB, `dev.sh` signs and installs the app, and after that replaces its code without signing it again (about 20 s). It needs Rust, and
